@@ -1,0 +1,21 @@
+[project]
+name = "pillpal-backend"
+version = "0.1.0"
+description = "PillPal API (FastAPI)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy>=2.0.36",
+    "pydantic-settings>=2.4",
+    "pyjwt[crypto]>=2.9",
+    "psycopg[binary]>=3.2",
+    "tzdata",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

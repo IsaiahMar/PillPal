@@ -1,0 +1,11 @@
+---
+import Base from '../layouts/Base.astro'
+import AppSkeleton from '../components/AppSkeleton.astro'
+import AppPage from '../app/AppPage.jsx'
+---
+
+<Base title="Emergency contacts">
+  <AppPage client:only="react" screen="contacts">
+    <AppSkeleton slot="fallback" />
+  </AppPage>
+</Base>

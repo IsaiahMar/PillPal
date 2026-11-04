@@ -1,0 +1,27 @@
+---
+import { ClientRouter } from 'astro:transitions'
+import '../styles.css'
+
+interface Props {
+  title?: string
+  description?: string
+}
+const { title = 'PillPal', description = 'Medication reminders, pill counts and caregiver peace of mind, designed for older adults.' } = Astro.props
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#0f766e" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/digits.woff2" as="font" type="font/woff2" crossorigin />
+    <title>{title === 'PillPal' ? title : `${title} · PillPal`}</title>
+    <ClientRouter />
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>

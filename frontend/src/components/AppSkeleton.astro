@@ -1,0 +1,20 @@
+---
+import LogoMark from './LogoMark.astro'
+// Shown instantly while the app island loads, so the page never flashes blank.
+---
+<div aria-hidden="true">
+  <header class="sticky top-0 z-30 border-b border-line bg-surface">
+    <div class="container-app flex h-16 items-center gap-8">
+      <LogoMark />
+      <div class="hidden gap-6 md:flex">
+        <span class="h-3 w-12 rounded bg-stage"></span><span class="h-3 w-16 rounded bg-stage"></span><span class="h-3 w-14 rounded bg-stage"></span>
+      </div>
+      <span class="ml-auto h-9 w-24 rounded-[10px] bg-stage"></span>
+    </div>
+  </header>
+  <div class="container-app pt-10">
+    <span class="block h-3 w-40 rounded bg-stage"></span>
+    <span class="mt-3 block h-7 w-72 rounded bg-stage"></span>
+    <span class="mt-8 block h-64 rounded-[14px] border border-line bg-surface"></span>
+  </div>
+</div>

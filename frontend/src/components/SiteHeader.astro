@@ -1,0 +1,17 @@
+---
+import LogoMark from './LogoMark.astro'
+const path = Astro.url.pathname
+---
+<header class="sticky top-0 z-30 border-b border-line bg-surface/90 backdrop-blur">
+  <div class="container-app flex h-16 items-center gap-8">
+    <a href="/" aria-label="PillPal home"><LogoMark /></a>
+    <nav aria-label="Site" class="hidden items-center gap-6 text-[0.9375rem] font-semibold text-ink-3 md:flex">
+      <a href="/#how" class="hover:text-ink">How it works</a>
+      <a href="/#safety" class="hover:text-ink">Safety</a>
+    </nav>
+    <div class="ml-auto flex items-center gap-2">
+      <a href="/signin" class:list={['btn btn-sm btn-ghost', path === '/signin' && 'text-ink']}>Sign in</a>
+      <a href="/signup" class="btn btn-sm btn-primary">Get started</a>
+    </div>
+  </div>
+</header>
