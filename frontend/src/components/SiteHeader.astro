@@ -2,16 +2,17 @@
 import LogoMark from './LogoMark.astro'
 const path = Astro.url.pathname
 ---
-<header class="sticky top-0 z-30 border-b border-line bg-surface/90 backdrop-blur">
-  <div class="container-app flex h-16 items-center gap-8">
+<header class="site-header fixed inset-x-0 top-3 z-40 px-3 sm:top-4">
+  <div class="mx-auto flex h-14 max-w-5xl items-center gap-6 rounded-full border border-line bg-surface pl-5 pr-2 shadow-[0_10px_30px_-18px_rgb(13_27_26/0.35)]">
     <a href="/" aria-label="PillPal home"><LogoMark /></a>
-    <nav aria-label="Site" class="hidden items-center gap-6 text-[0.9375rem] font-semibold text-ink-3 md:flex">
-      <a href="/#how" class="hover:text-ink">How it works</a>
-      <a href="/#safety" class="hover:text-ink">Safety</a>
+    <nav aria-label="Site" class="hidden items-center gap-1 text-[0.9375rem] font-semibold text-ink-3 md:flex">
+      <a href="/#how" class="rounded-full px-3 py-1.5 hover:bg-stage hover:text-ink">How it works</a>
+      <a href="/#try" class="rounded-full px-3 py-1.5 hover:bg-stage hover:text-ink">Try it</a>
+      <a href="/#safety" class="rounded-full px-3 py-1.5 hover:bg-stage hover:text-ink">Safety</a>
     </nav>
-    <div class="ml-auto flex items-center gap-2">
-      <a href="/signin" class:list={['btn btn-sm btn-ghost', path === '/signin' && 'text-ink']}>Sign in</a>
-      <a href="/signup" class="btn btn-sm btn-primary">Get started</a>
+    <div class="ml-auto flex items-center gap-1.5">
+      <a href="/signin" class:list={['btn btn-sm btn-ghost btn-pill', path === '/signin' && 'text-ink']}>Sign in</a>
+      <a href="/signup" class="btn btn-sm btn-primary btn-pill">Get started</a>
     </div>
   </div>
 </header>

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { motion } from 'motion/react'
 import { House, LogOut, Phone, Pill, Siren, UsersRound } from 'lucide-react'
 import { useAuth } from '../lib/AuthContext'
 import { api } from '../lib/api'
@@ -22,7 +23,7 @@ function HelpMenu({ contacts }) {
     <Popover
       panelClass="w-[min(20rem,calc(100vw-2.5rem))]"
       trigger={({ toggle, ...aria }) => (
-        <button className="btn btn-sm btn-danger" onClick={toggle} {...aria}>
+        <button className="btn btn-sm btn-danger btn-pill" onClick={toggle} {...aria}>
           <Siren aria-hidden size={16} /> Get help
         </button>
       )}
@@ -104,11 +105,11 @@ export default function AppShell({ children }) {
         Skip to main content
       </a>
 
-      <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur supports-[backdrop-filter]:bg-surface/85">
-        <div className="container-app flex h-16 items-center gap-8">
+      <header className="sticky top-0 z-30 px-3 pt-3 sm:pt-4">
+        <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 rounded-full border border-line bg-surface pl-5 pr-2 shadow-[0_10px_30px_-18px_rgb(13_27_26/0.35)]">
           <a href={isPatient ? '/today' : '/'} aria-label="PillPal home"><Logo /></a>
           {isPatient && (
-            <nav aria-label="Main" className="hidden h-full items-stretch gap-1 md:flex">
+            <nav aria-label="Main" className="hidden items-center gap-1 md:flex">
               {NAV.map(({ href, label }) => {
                 const active = isCurrent(href)
                 return (
@@ -116,10 +117,10 @@ export default function AppShell({ children }) {
                     key={href}
                     href={href}
                     aria-current={active ? 'page' : undefined}
-                    className={`relative flex items-center px-3 text-[0.9375rem] font-semibold transition-colors ${active ? 'text-ink' : 'text-ink-3 hover:text-ink'}`}
+                    className={`relative flex items-center rounded-full px-3.5 py-1.5 text-[0.9375rem] font-semibold transition-colors ${active ? 'text-ink' : 'text-ink-3 hover:text-ink'}`}
                   >
-                    {label}
-                    {active && <span aria-hidden className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-brand" />}
+                    {active && <motion.span layoutId="nav-active" aria-hidden className="absolute inset-0 rounded-full bg-stage" transition={{ type: 'spring', stiffness: 400, damping: 34 }} />}
+                    <span className="relative">{label}</span>
                   </a>
                 )
               })}

@@ -9,6 +9,8 @@ class WebGLBoundary extends Component {
 
 export const BlisterScene = lazy(() => import('./BlisterScene'))
 export const CapsuleHero = lazy(() => import('./CapsuleHero'))
+export const HeroScene = lazy(() => import('./OrganizerScenes').then((m) => ({ default: m.HeroScene })))
+export const StoryScene = lazy(() => import('./OrganizerScenes').then((m) => ({ default: m.StoryScene })))
 
 export function Scene3D({ children, fallback = null }) {
   return (

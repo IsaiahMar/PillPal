@@ -34,6 +34,23 @@ function useDoseAction(dose, onChange) {
   return { busy, warning, act }
 }
 
+function ProgressRing({ value }) {
+  const r = 24
+  const c = 2 * Math.PI * r
+  return (
+    <svg viewBox="0 0 60 60" className="size-16 -rotate-90" aria-hidden="true">
+      <circle cx="30" cy="30" r={r} fill="none" stroke="var(--color-line)" strokeWidth="6" />
+      <motion.circle
+        cx="30" cy="30" r={r} fill="none" stroke="var(--color-brand)" strokeWidth="6" strokeLinecap="round"
+        strokeDasharray={c}
+        initial={{ strokeDashoffset: c }}
+        animate={{ strokeDashoffset: c * (1 - value) }}
+        transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
+      />
+    </svg>
+  )
+}
+
 function Status({ status }) {
   const s = STATUS[status]
   return (
@@ -51,7 +68,26 @@ function DoseRow({ dose, onChange }) {
       <div className="grid grid-cols-[4.5rem_1fr] items-center gap-x-4 gap-y-3 sm:grid-cols-[5rem_1fr_auto]">
         <span className="font-semibold tabular-nums">{dose.local_time}</span>
         <div className="flex min-w-0 items-center gap-3">
-          <CapsuleDot medicationId={dose.medication_id} />
+          <span className="relative grid size-9 shrink-0 place-items-center">
+            <AnimatePresence mode="popLayout" initial={false}>
+              {taken ? (
+                <motion.span
+                  key="check"
+                  initial={{ scale: 0, rotate: -40 }}
+                  animate={{ scale: 1, rotate: 0 }}
+                  exit={{ scale: 0 }}
+                  transition={{ type: 'spring', stiffness: 500, damping: 22 }}
+                  className="grid size-8 place-items-center rounded-full bg-ok text-white"
+                >
+                  <Check aria-hidden size={16} strokeWidth={3} />
+                </motion.span>
+              ) : (
+                <motion.span key="pill" initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0, y: -14, opacity: 0 }} transition={{ duration: 0.3 }}>
+                  <CapsuleDot medicationId={dose.medication_id} />
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </span>
           <div className="min-w-0">
             <p className="truncate font-semibold">
               {dose.medication_name} <span className="font-normal text-ink-3">{dose.dose}</span>
@@ -203,24 +239,17 @@ export default function Today() {
 
   return (
     <>
-      <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
+      <header className="mb-10 flex flex-wrap items-end justify-between gap-6">
         <div>
-          <p className="eyebrow">{dateLabel}</p>
-          <h1 className="mt-1 text-[1.75rem] sm:text-[2rem]">{greeting()}, {profile.full_name.split(' ')[0]}</h1>
+          <p className="text-ink-3">{dateLabel}</p>
+          <h1 className="mt-1 text-[clamp(2.2rem,4.6vw,3.5rem)] leading-[0.98]">{greeting()}, {profile.full_name.split(' ')[0]}.</h1>
         </div>
         {total > 0 && (
-          <div className="w-full max-w-xs sm:w-64" aria-label={`${takenCount} of ${total} doses taken today`}>
-            <div className="flex justify-between text-sm">
-              <span className="font-semibold">{takenCount} of {total} taken</span>
-              <span className="text-ink-3">{Math.round((takenCount / total) * 100)}%</span>
-            </div>
-            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line">
-              <motion.div
-                className="h-full rounded-full bg-brand"
-                initial={false}
-                animate={{ width: `${(takenCount / total) * 100}%` }}
-                transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-              />
+          <div className="flex items-center gap-4" role="img" aria-label={`${takenCount} of ${total} doses taken today`}>
+            <ProgressRing value={takenCount / total} />
+            <div className="leading-tight">
+              <p className="display text-2xl font-bold tabular-nums">{takenCount} of {total}</p>
+              <p className="text-sm text-ink-3">{takenCount === total ? 'All done for today' : 'doses taken today'}</p>
             </div>
           </div>
         )}

@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "@fontsource-variable/atkinson-hyperlegible-next";
+@import "@fontsource-variable/bricolage-grotesque/wdth.css";
+@import "lenis/dist/lenis.css";
 
 /* Numbers only (0-9) come from Public Sans: plain, classic digits instead of Atkinson's slashed zero.
    Every other character still uses Atkinson Hyperlegible Next. */
@@ -16,15 +18,23 @@
    solid surfaces, hairline structure. Every text colour passes WCAG AA on white and on canvas. */
 @theme {
   --font-sans: "PillPal Digits", "Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, sans-serif;
+  /* Display face: variable weight + width, so headlines can move. */
+  --font-display: "Bricolage Grotesque Variable", "Atkinson Hyperlegible Next Variable", ui-sans-serif, sans-serif;
 
-  --color-canvas: #fafaf7;
-  --color-stage: #f2f1ec;
+  --color-canvas: #f4f6f3;
+  --color-stage: #e9ede8;
   --color-surface: #ffffff;
-  --color-line: #e7e5df;
-  --color-line-strong: #d4d1c9;
-  --color-ink: #111827;
-  --color-ink-2: #4b5563;
-  --color-ink-3: #6b7280;
+  --color-line: #e1e5df;
+  --color-line-strong: #c9cfc7;
+  --color-ink: #0d1b1a;
+  --color-ink-2: #45524f;
+  --color-ink-3: #5f6b68;
+
+  /* The one dark place: the scroll story on the landing page. */
+  --color-night: #0a2321;
+  --color-night-2: #12322f;
+  --color-night-line: #23443f;
+  --color-mint: #9fe0d3;
 
   --color-brand: #0f766e;
   --color-brand-deep: #115e59;
@@ -39,13 +49,14 @@
   --color-bad: #b91c1c;
   --color-bad-soft: #fef2f2;
 
-  --radius-panel: 14px;
+  --radius-panel: 18px;
 }
 
 @layer base {
   html { font-size: 16px; -webkit-text-size-adjust: 100%; }
   body { @apply bg-canvas font-sans text-ink antialiased; line-height: 1.55; min-height: 100dvh; }
   h1, h2, h3 { @apply text-ink; letter-spacing: -0.015em; line-height: 1.2; font-weight: 650; }
+  h1, .display { font-family: var(--font-display); letter-spacing: -0.03em; font-weight: 700; }
   :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; border-radius: 6px; }
   ::selection { background: var(--color-brand-soft); }
 }
@@ -61,7 +72,8 @@
   .btn:disabled { @apply cursor-wait opacity-60; }
   .btn-lg { @apply h-12 px-6 text-base; }
   .btn-sm { @apply h-9 px-3.5 text-sm; }
-  .btn-primary { @apply bg-brand text-white hover:bg-brand-deep; }
+  .btn-primary { @apply bg-brand text-white hover:bg-brand-deep; box-shadow: inset 0 -2px 0 rgb(0 0 0 / 0.14); }
+  .btn-pill { @apply rounded-full; }
   .btn-secondary { @apply border border-line-strong bg-surface text-ink hover:border-ink-3 hover:bg-canvas; }
   .btn-danger { @apply bg-bad text-white hover:bg-[#991b1b]; }
   .btn-ghost { @apply text-ink-2 hover:bg-stage hover:text-ink; }
@@ -108,6 +120,28 @@
 ::view-transition-old(main) { animation: 120ms ease-in both pp-fade-out; }
 ::view-transition-new(main) { animation: 260ms cubic-bezier(0.22, 1, 0.36, 1) both pp-fade-in; }
 
+/* Story stage fades in from the text side so the 3D never shows a hard edge. */
+@media (min-width: 64rem) {
+  .story-stage { -webkit-mask-image: linear-gradient(to right, transparent, #000 22%); mask-image: linear-gradient(to right, transparent, #000 22%); }
+}
+
+/* Landing headline. Load: each line rises out of its own mask (the one page-load moment, in step
+   with the organizer's lids). Scroll: the letters condense and sink as the 3D box takes over. */
+.rise { overflow: hidden; padding-bottom: 0.06em; }
+.rise > span { display: inline-block; animation: pp-rise 1s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: var(--d, 0ms); }
+@keyframes pp-rise { from { transform: translateY(105%); } }
+
+.kinetic { font-family: var(--font-display); font-stretch: 100%; }
+@supports (animation-timeline: scroll()) {
+  .kinetic { animation: pp-condense linear both; animation-timeline: scroll(root); animation-range: 0 75vh; }
+  @keyframes pp-condense { to { font-stretch: 75%; letter-spacing: -0.06em; transform: translateY(14vh) scale(0.92); opacity: 0.15; } }
+
+  /* facts: a quiet hairline that draws in as each row reaches the reader */
+  .fact { animation: pp-fact linear both; animation-timeline: view(); animation-range: entry 10% cover 30%; }
+  @keyframes pp-fact { from { opacity: 0.25; } }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .kinetic, .fact, .rise > span { animation: none !important; }
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

@@ -7,15 +7,16 @@ import AuthHero from '../app/islands/AuthHero.jsx'
 
 <Base title="Create account">
   <SiteHeader />
-  <main id="main" class="container-app grid min-h-[calc(100dvh-4rem)] items-center gap-12 py-12 lg:grid-cols-2" transition:name="main">
+  <main id="main" class="container-app grid min-h-[100dvh] items-center gap-12 pb-12 pt-28 lg:grid-cols-2 lg:gap-16" transition:name="main">
     <div class="flex justify-center lg:justify-start">
       <AuthScreen client:only="react" mode="signup">
         <p slot="fallback" class="text-ink-3">Loading…</p>
       </AuthScreen>
     </div>
-    <div class="relative hidden h-[34rem] overflow-hidden rounded-[var(--radius-panel)] border border-line bg-stage lg:block" aria-hidden="true">
-      <AuthHero client:visible />
-      <p class="absolute inset-x-8 bottom-8 max-w-sm text-sm text-ink-2">
+    <div class="relative hidden h-[36rem] overflow-hidden rounded-[28px] bg-night lg:block" aria-hidden="true">
+      <p class="display absolute inset-x-10 top-10 max-w-sm text-[2.4rem] leading-[0.98] text-white">Today’s pills, ready when you are.</p>
+      <div class="absolute inset-x-0 bottom-16 top-28"><AuthHero client:visible /></div>
+      <p class="absolute inset-x-10 bottom-8 max-w-sm text-sm text-white/65">
         PillPal reminds and records. It never changes your doses or gives medical advice.
       </p>
     </div>
