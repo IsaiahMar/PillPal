@@ -499,15 +499,7 @@ def remove_caregiver(caregiver_id):
     return redirect(url_for("caregivers"))
 
 
-if __name__ == "__main__":
-    if not os.path.exists(app.config["DATABASE"]):
-        init_db()
-    app.run(debug=True)
-"""PillPal doctor portal UI prototype with static sample records."""
-from flask import Flask, render_template
-
-app = Flask(__name__)
-
+# Doctor portal: static sample records, independent of patient accounts.
 PATIENTS = [
     {"id": "PP-1001", "name": "Eleanor Brooks", "initials": "EB", "age": 72, "caregiver": "Jamie Brooks", "status": "Needs review", "confirmed": 5, "scheduled": 6,
      "medications": [{"name": "Sample medication A", "dose": "1 tablet", "time": "8:00 AM", "status": "Confirmed", "remaining": 24}, {"name": "Sample medication B", "dose": "1 tablet", "time": "12:00 PM", "status": "Unconfirmed", "remaining": 8}],
@@ -523,7 +515,6 @@ PATIENTS = [
      "activity": ["8:31 AM · Morning dose recorded as taken"]},
 ]
 
-@app.get('/')
 @app.get('/doctor')
 def doctor_dashboard():
     return render_template('doctor.html', patients=PATIENTS,
@@ -533,4 +524,6 @@ def doctor_dashboard():
 
 
 if __name__ == '__main__':
+    if not os.path.exists(app.config['DATABASE']):
+        init_db()
     app.run(host='127.0.0.1', port=5000)
