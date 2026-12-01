@@ -6,6 +6,7 @@ DROP TABLE IF EXISTS med_times;
 DROP TABLE IF EXISTS medications;
 DROP TABLE IF EXISTS emergency_contacts;
 DROP TABLE IF EXISTS caregiver_links;
+DROP TABLE IF EXISTS doctor_links;
 DROP TABLE IF EXISTS users;
 
 CREATE TABLE users (
@@ -13,7 +14,7 @@ CREATE TABLE users (
     name          TEXT NOT NULL,
     email         TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
-    role          TEXT NOT NULL CHECK (role IN ('patient', 'caregiver')),
+    role          TEXT NOT NULL CHECK (role IN ('patient', 'caregiver', 'doctor')),
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -62,4 +63,10 @@ CREATE TABLE emergency_contacts (
     name         TEXT NOT NULL,
     relationship TEXT NOT NULL DEFAULT '',
     phone        TEXT NOT NULL
+);
+
+CREATE TABLE doctor_links (
+ patient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ doctor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ PRIMARY KEY (patient_id, doctor_id)
 );
