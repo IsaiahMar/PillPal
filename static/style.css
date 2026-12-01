@@ -139,3 +139,48 @@ progress { width: 100%; height: 1.2rem; accent-color: var(--success); }
 .patient-card strong { font-size: 1.25rem; color: var(--primary); }
 .patient-card.has-missed { border-color: var(--danger); background: var(--danger-bg); }
 .missed-badge { font-weight: 700; color: var(--danger); }
+
+/* ===================================================================
+   Mobile app (PWA) styles
+   =================================================================== */
+
+/* Respect the iPhone notch / home bar when installed full-screen. */
+.site-header { padding-top: max(.75rem, env(safe-area-inset-top)); }
+
+.install-banner {
+  background: #e7f0fb; border: 2px solid var(--primary); border-radius: var(--radius);
+  padding: 1rem 1.25rem; margin-bottom: 1.25rem;
+}
+.install-banner p { margin: 0 0 .5rem; }
+.install-actions { display: flex; gap: .75rem; flex-wrap: wrap; }
+
+/* Bottom tab bar, phones only. */
+.tabbar { display: none; }
+
+@media (max-width: 700px) {
+  html { font-size: 19px; }
+  main { padding: .75rem; }
+  .card { padding: 1rem 1.1rem; }
+  .desktop-only { display: none; }
+
+  body.has-tabbar { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .tabbar {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+    background: #fff; border-top: 2px solid #ccc;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .tabbar a {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    min-height: 72px; font-size: .8rem; font-weight: 700; color: var(--muted); text-decoration: none;
+  }
+  .tabbar a[aria-current="page"] { color: var(--primary); background: #e7f0fb; }
+  .tab-icon { font-size: 1.5rem; line-height: 1.2; }
+}
+
+/* --- ML missed-dose risk */
+.risk-note {
+  margin-top: .4rem; padding: .4rem .6rem; border-radius: 6px;
+  background: var(--warning-bg); border: 2px solid var(--warning-border); font-weight: 600;
+}
+.risk-badge { font-weight: 700; color: #6b4700; }

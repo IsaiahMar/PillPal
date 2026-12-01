@@ -38,6 +38,12 @@
               {% elif d.status == 'due' %}⏰ Take now
               {% else %}Coming up{% endif %}
             </div>
+            {% if d.high_risk %}
+              <div class="risk-note">
+                {% if readonly %}💡 This dose is often missed. A quick check-in call may help.
+                {% else %}💡 Heads up: this is a dose you sometimes miss. Try setting an alarm.{% endif %}
+              </div>
+            {% endif %}
           </div>
           {% if not readonly %}
           <form method="post" action="{{ url_for('undo_dose' if d.status == 'taken' else 'take_dose') }}">

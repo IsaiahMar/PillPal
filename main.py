@@ -14,8 +14,10 @@ from datetime import date, datetime, timedelta
 from functools import wraps
 
 from flask import (Flask, abort, flash, g, redirect, render_template, request,
-                   session, url_for)
+                   send_from_directory, session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
+
+from ml.predict import predict_today
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -131,6 +133,7 @@ def todays_schedule(user_id):
         (today.isoformat(), user_id),
     ).fetchall()
 
+    risks = miss_risks(user_id)
     doses = []
     for r in rows:
         due_at = datetime.combine(today, datetime.strptime(r["time_of_day"], "%H:%M").time())
@@ -142,8 +145,21 @@ def todays_schedule(user_id):
             status = "due"
         else:
             status = "upcoming"
-        doses.append({**dict(r), "status": status})
+        risk = risks.get((r["med_id"], r["time_of_day"]), {})
+        doses.append({**dict(r), "status": status,
+                      "risk": risk.get("risk"),
+                      # Only warn about doses that can still be taken.
+                      "high_risk": risk.get("high", False) and status in ("upcoming", "due")})
     return doses
+
+
+def miss_risks(user_id):
+    """ML predictions for today's doses. Never lets a model problem break the dashboard."""
+    try:
+        return predict_today(get_db(), user_id)
+    except Exception:
+        app.logger.exception("Missed-dose model failed; showing dashboard without predictions")
+        return {}
 
 
 def medications_with_supply(user_id):
@@ -213,6 +229,22 @@ def read_medication_form():
         except ValueError:
             errors.append(f"{label} must be a whole number.")
     return data, errors
+
+
+# ------------------------------------------------------- mobile app (PWA)
+
+@app.route("/sw.js")
+def service_worker():
+    # Served from the site root so it can control every page, not just /static/.
+    response = send_from_directory(app.static_folder, "sw.js", mimetype="application/javascript")
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+@app.route("/manifest.webmanifest")
+def manifest():
+    return send_from_directory(app.static_folder, "manifest.webmanifest",
+                               mimetype="application/manifest+json")
 
 
 # ------------------------------------------------------------------ routes
@@ -291,6 +323,7 @@ def dashboard():
                 "total": len(doses),
                 "taken": sum(d["status"] == "taken" for d in doses),
                 "missed": sum(d["status"] == "missed" for d in doses),
+                "at_risk": sum(d["high_risk"] for d in doses),
             })
         return render_template("caregiver_home.html", summaries=summaries)
     return render_template("dashboard.html", readonly=False, **patient_dashboard_context(g.user))
@@ -499,7 +532,27 @@ def remove_caregiver(caregiver_id):
     return redirect(url_for("caregivers"))
 
 
+def lan_ip():
+    """This computer's address on the local Wi-Fi network."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))  # no data is sent; this just picks the right network card
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
 if __name__ == "__main__":
+    import sys
     if not os.path.exists(app.config["DATABASE"]):
         init_db()
-    app.run(debug=True)
+    if "--phone" in sys.argv:
+        # Reachable from other devices on your Wi-Fi. The interactive debugger is turned
+        # off because it would let anyone on the network run code on this computer.
+        print(f"\n  On your phone (same Wi-Fi), open:  http://{lan_ip()}:5000\n")
+        app.run(host="0.0.0.0", port=5000, debug=True, use_debugger=False)
+    else:
+        app.run(debug=True)

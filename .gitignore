@@ -4,3 +4,7 @@ __pycache__/
 venv/
 instance/
 .env
+
+# trained models are rebuilt with: python -m ml.train
+ml/models/*.joblib
+sim.csv

@@ -2,21 +2,33 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}PillPal{% endblock %} · PillPal</title>
+
+  {# --- installable app (PWA) --- #}
+  <link rel="manifest" href="{{ url_for('manifest') }}">
+  <meta name="theme-color" content="#0a4fa8">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="PillPal">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='icons/favicon-32.png') }}">
+
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
-<body>
+<body class="{{ 'has-tabbar' if g.user and g.user.role == 'patient' }}">
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="site-header">
     <a class="logo" href="{{ url_for('index') }}">💊 PillPal</a>
     {% if g.user %}
     <nav aria-label="Main">
-      <a href="{{ url_for('dashboard') }}">Today</a>
+      <a class="desktop-only" href="{{ url_for('dashboard') }}">Today</a>
       {% if g.user.role == 'patient' %}
-        <a href="{{ url_for('add_medication') }}">Add medication</a>
-        <a href="{{ url_for('contacts') }}">Emergency contacts</a>
-        <a href="{{ url_for('caregivers') }}">Caregivers</a>
+        <a class="desktop-only" href="{{ url_for('add_medication') }}">Add medication</a>
+        <a class="desktop-only" href="{{ url_for('contacts') }}">Emergency contacts</a>
+        <a class="desktop-only" href="{{ url_for('caregivers') }}">Caregivers</a>
       {% endif %}
       <form method="post" action="{{ url_for('logout') }}" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -27,6 +39,15 @@
   </header>
 
   <main id="main">
+    <div id="install-banner" class="install-banner" hidden>
+      <p><strong>Get the PillPal app</strong> on your home screen for one-tap access.</p>
+      <p id="install-ios-hint" hidden>Tap the <strong>Share</strong> button <span aria-hidden="true">(□↑)</span>, then <strong>Add to Home Screen</strong>.</p>
+      <div class="install-actions">
+        <button id="install-button" class="btn btn-primary" type="button" hidden>Install PillPal</button>
+        <button id="install-dismiss" class="btn btn-secondary" type="button">Not now</button>
+      </div>
+    </div>
+
     <div aria-live="polite">
       {% for category, message in get_flashed_messages(with_categories=true) %}
         <p class="flash flash-{{ category }}" role="{{ 'alert' if category in ('error', 'warning') else 'status' }}">{{ message }}</p>
@@ -38,5 +59,22 @@
   <footer class="site-footer">
     PillPal is a class prototype using made-up test data. It does not give medical advice.
   </footer>
+
+  {% if g.user and g.user.role == 'patient' %}
+  {# Phone-style bottom tab bar (only shown on small screens) #}
+  <nav class="tabbar" aria-label="App">
+    {% set tabs = [
+      ('dashboard', '📅', 'Today'),
+      ('add_medication', '➕', 'Add'),
+      ('contacts', '🚨', 'Contacts'),
+      ('caregivers', '👪', 'Family'),
+    ] %}
+    {% for endpoint, icon, label in tabs %}
+      <a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>
+        <span class="tab-icon" aria-hidden="true">{{ icon }}</span>{{ label }}
+      </a>
+    {% endfor %}
+  </nav>
+  {% endif %}
 </body>
 </html>
