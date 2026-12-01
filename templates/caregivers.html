@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Caregivers{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Caregivers</h1>
+  <p>Caregivers can see your daily dashboard and pill counts. They cannot change anything.</p>
+  {% if caregivers %}
+    <ul class="contact-list">
+      {% for c in caregivers %}
+        <li class="row">
+          <span><strong>{{ c.name }}</strong> — {{ c.email }}</span>
+          <form method="post" action="{{ url_for('remove_caregiver', caregiver_id=c.id) }}"
+                onsubmit="return confirm('Stop sharing with this caregiver?');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn btn-secondary" type="submit">Stop sharing</button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>You are not sharing your dashboard with anyone yet.</p>
+  {% endif %}
+
+  <h2>Share with a caregiver</h2>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="email">Caregiver's email <span class="hint">(they need a caregiver account)</span></label>
+    <input id="email" name="email" type="email" required>
+    <button class="btn btn-primary btn-block" type="submit">Share my dashboard</button>
+  </form>
+</section>
+{% endblock %}

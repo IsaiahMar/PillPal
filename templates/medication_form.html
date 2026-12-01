@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% set editing = med and med.id %}
+{% block title %}{{ "Edit" if editing else "Add" }} medication{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>{{ "Edit" if editing else "Add a" }} medication</h1>
+  {# TODO (Weeks 10-12): "Scan a prescription label" button that pre-fills this form via OCR. #}
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <label for="name">1. Medication name</label>
+    <input id="name" name="name" required placeholder="e.g. Lisinopril" value="{{ med.name if med else '' }}">
+
+    <label for="dose">2. Dose</label>
+    <input id="dose" name="dose" required placeholder="e.g. 10 mg" value="{{ med.dose if med else '' }}">
+
+    <fieldset>
+      <legend>3. What time(s) of day?</legend>
+      {% set times = med.times if med else [] %}
+      {% for i in range(max_times) %}
+        <label for="time{{ i }}">Time {{ i + 1 }}{% if i > 0 %} <span class="hint">(optional)</span>{% endif %}</label>
+        <input id="time{{ i }}" name="times" type="time" {% if i == 0 %}required{% endif %}
+               value="{{ times[i] if i < times|length else '' }}">
+      {% endfor %}
+    </fieldset>
+
+    <label for="pills_per_dose">4. How many pills each time?</label>
+    <input id="pills_per_dose" name="pills_per_dose" type="number" min="1" required value="{{ med.pills_per_dose if med else 1 }}">
+
+    <label for="pills_remaining">5. How many pills do you have now?</label>
+    <input id="pills_remaining" name="pills_remaining" type="number" min="0" required value="{{ med.pills_remaining if med else 30 }}">
+
+    <label for="instructions">Notes <span class="hint">(optional, e.g. "Take with food")</span></label>
+    <input id="instructions" name="instructions" value="{{ med.instructions if med else '' }}">
+
+    <button class="btn btn-primary btn-block" type="submit">Save medication</button>
+  </form>
+
+  {% if editing %}
+  <form method="post" action="{{ url_for('delete_medication', med_id=med.id) }}"
+        onsubmit="return confirm('Remove this medication from your list?');">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="btn btn-danger btn-block" type="submit">Remove this medication</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}
