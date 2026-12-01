@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}PillPal{% endblock %} · PillPal</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="site-header">
+    <a class="logo" href="{{ url_for('index') }}">💊 PillPal</a>
+    {% if g.user %}
+    <nav aria-label="Main">
+      <a href="{{ url_for('dashboard') }}">Today</a>
+      {% if g.user.role == 'patient' %}
+        <a href="{{ url_for('add_medication') }}">Add medication</a>
+        <a href="{{ url_for('contacts') }}">Emergency contacts</a>
+        <a href="{{ url_for('caregivers') }}">Caregivers</a>
+      {% endif %}
+      <form method="post" action="{{ url_for('logout') }}" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="link-button" type="submit">Log out</button>
+      </form>
+    </nav>
+    {% endif %}
+  </header>
+
+  <main id="main">
+    <div aria-live="polite">
+      {% for category, message in get_flashed_messages(with_categories=true) %}
+        <p class="flash flash-{{ category }}" role="{{ 'alert' if category in ('error', 'warning') else 'status' }}">{{ message }}</p>
+      {% endfor %}
+    </div>
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    PillPal is a class prototype using made-up test data. It does not give medical advice.
+  </footer>
+</body>
+</html>

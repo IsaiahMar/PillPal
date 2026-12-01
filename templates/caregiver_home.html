@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}My patients{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>People you help</h1>
+  {% if summaries %}
+    <ul class="patient-list">
+      {% for s in summaries %}
+        <li>
+          <a class="patient-card {{ 'has-missed' if s.missed }}" href="{{ url_for('view_patient', patient_id=s.patient.id) }}">
+            <strong>{{ s.patient.name }}</strong>
+            <span>{{ s.taken }} of {{ s.total }} doses taken today</span>
+            {% if s.missed %}<span class="missed-badge">⚠️ {{ s.missed }} missed</span>{% endif %}
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>No one has shared their dashboard with you yet. Ask them to add your email
+      (<strong>{{ g.user.email }}</strong>) on their <em>Caregivers</em> page.</p>
+  {% endif %}
+</section>
+{% endblock %}
