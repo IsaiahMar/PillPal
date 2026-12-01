@@ -11,7 +11,7 @@ function selectPatient(id) {
   document.querySelectorAll('.patient-row').forEach(row => row.setAttribute('aria-pressed', String(row.dataset.id === id)));
   find('#detail-name').textContent = patient.name;
   find('#detail-id').textContent = patient.id;
-  find('#detail-meta').textContent = `${patient.age} years · Caregiver: ${patient.caregiver}`;
+  find('#detail-meta').textContent = 'Assigned to you';
   find('#medications').replaceChildren();
   patient.medications.forEach(med => {
     const item = document.createElement('div'); item.className = 'medication';
@@ -61,7 +61,7 @@ function renderPatients() {
     const avatar = document.createElement('span'); avatar.className = 'avatar'; avatar.textContent = patient.initials;
     const identity = document.createElement('span'); identity.className = 'patient-name';
     const name = document.createElement('strong'); name.textContent = patient.name;
-    const meta = document.createElement('small'); meta.textContent = `${patient.id} · ${patient.age} years`;
+    const meta = document.createElement('small'); meta.textContent = `${patient.id}`;
     identity.append(name, meta);
     const summary = document.createElement('span'); summary.className = 'patient-summary';
     const badge = document.createElement('span'); badge.className = 'badge ' + (patient.status === 'Needs review' ? 'warning' : patient.status === 'Up to date' ? 'success' : 'neutral'); badge.textContent = patient.status;
@@ -79,17 +79,4 @@ function renderPatients() {
     find('.detail').hidden = true;
   }
 }
-find('#add-patient').addEventListener('click', () => {
-  find('#patient-form').reset(); find('#patient-error').textContent = '';
-  find('#patient-dialog').showModal(); find('#patient-id').focus();
-});
-find('#cancel-patient').addEventListener('click', () => find('#patient-dialog').close());
-find('#patient-form').addEventListener('submit', event => {
-  event.preventDefault();
-  find('#patient-error').textContent = 'Patient registration is not connected yet. No information was saved.';
-});
-find('#patient-dialog').addEventListener('close', () => {
-  find('#patient-form').reset();
-  find('#patient-error').textContent = '';
-});
 renderPatients();

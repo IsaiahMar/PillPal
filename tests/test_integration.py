@@ -27,7 +27,7 @@ class PortalIntegrationTest(unittest.TestCase):
         self.assertEqual(self.client.get('/').status_code, 302)
         self.assertEqual(self.client.get('/login').status_code, 200)
         self.assertEqual(self.client.get('/register').status_code, 200)
-        self.assertIn(b'Patient ID', self.client.get('/doctor').data)
+        self.assertEqual(self.client.get('/doctor').status_code, 302)
         self.assertEqual(self.client.get('/dashboard').status_code, 302)
         for asset in ['doctor.css', 'doctor.js', 'style.css']:
             with self.client.get('/static/' + asset) as response:
@@ -37,8 +37,28 @@ class PortalIntegrationTest(unittest.TestCase):
         response = self.login('pat@example.com')
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'Lisinopril', response.data)
-        for path in ['/medications/new', '/contacts', '/caregivers', '/doctor']:
+        for path in ['/medications/new', '/contacts', '/caregivers', '/doctors']:
             self.assertEqual(self.client.get(path).status_code, 200)
+
+    def test_doctor_assignment_access(self):
+        self.assertEqual(self.login('doctor@example.com').status_code, 200)
+        page = self.client.get('/doctor')
+        self.assertIn(b'Pat Demo', page.data)
+        self.assertIn(b'Lisinopril', page.data)
+        self.assertEqual(self.client.get('/medications/new').status_code, 403)
+        from main import get_db
+        with app.app_context():
+            get_db().execute('DELETE FROM doctor_links')
+            get_db().commit()
+        self.assertNotIn(b'Lisinopril', self.client.get('/doctor').data)
+
+    def test_patient_cannot_be_doctor(self):
+        self.login('pat@example.com')
+        self.assertEqual(self.client.get('/doctor').status_code, 403)
+        self.client.get('/doctors')
+        with self.client.session_transaction() as session:
+            token = session['csrf_token']
+        self.assertEqual(self.client.post('/doctors', data={'email':'doctor@example.com','csrf_token':token}).status_code, 302)
 
     def test_caregiver_permissions(self):
         self.assertEqual(self.login('care@example.com').status_code, 200)
