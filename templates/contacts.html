@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Emergency contacts{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Emergency contacts</h1>
+  {% if contacts %}
+    <ul class="contact-list">
+      {% for c in contacts %}
+        <li class="row">
+          <span><strong>{{ c.name }}</strong>{% if c.relationship %} ({{ c.relationship }}){% endif %} — {{ c.phone }}</span>
+          <form method="post" action="{{ url_for('delete_contact', contact_id=c.id) }}"
+                onsubmit="return confirm('Remove this contact?');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn btn-secondary" type="submit">Remove</button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>You have not added any emergency contacts yet.</p>
+  {% endif %}
+
+  <h2>Add a contact</h2>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="name">Name</label>
+    <input id="name" name="name" required>
+    <label for="relationship">Relationship <span class="hint">(optional, e.g. Daughter)</span></label>
+    <input id="relationship" name="relationship">
+    <label for="phone">Phone number</label>
+    <input id="phone" name="phone" type="tel" autocomplete="tel" required>
+    <button class="btn btn-primary btn-block" type="submit">Add contact</button>
+  </form>
+</section>
+{% endblock %}

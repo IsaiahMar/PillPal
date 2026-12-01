@@ -1,0 +1,505 @@
+"""PillPal - medication tracking for older adults and their caregivers.
+
+Run locally:
+    pip install -r requirements.txt
+    python seed.py        # optional: create demo accounts with made-up data
+    python main.py        # then open http://127.0.0.1:5000
+"""
+
+import os
+import re
+import secrets
+import sqlite3
+from datetime import date, datetime, timedelta
+from functools import wraps
+
+from flask import (Flask, abort, flash, g, redirect, render_template, request,
+                   session, url_for)
+from werkzeug.security import check_password_hash, generate_password_hash
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+app = Flask(__name__)
+app.config.update(
+    SECRET_KEY=os.environ.get("PILLPAL_SECRET_KEY", "dev-only-change-me"),
+    DATABASE=os.environ.get("PILLPAL_DB", os.path.join(BASE_DIR, "instance", "pillpal.db")),
+)
+
+# A dose counts as "missed" this many minutes after its scheduled time.
+MISSED_AFTER_MINUTES = 60
+# Show a "running low" warning when fewer than this many days of pills are left.
+LOW_SUPPLY_DAYS = 7
+MAX_TIMES_PER_DAY = 4
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+# ---------------------------------------------------------------- database
+
+def get_db():
+    if "db" not in g:
+        g.db = sqlite3.connect(app.config["DATABASE"])
+        g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys = ON")
+    return g.db
+
+
+@app.teardown_appcontext
+def close_db(_exc):
+    db = g.pop("db", None)
+    if db is not None:
+        db.close()
+
+
+def init_db():
+    os.makedirs(os.path.dirname(app.config["DATABASE"]), exist_ok=True)
+    db = sqlite3.connect(app.config["DATABASE"])
+    with open(os.path.join(BASE_DIR, "schema.sql"), encoding="utf-8") as f:
+        db.executescript(f.read())
+    db.close()
+
+
+@app.cli.command("init-db")
+def init_db_command():
+    """Erase all data and create fresh tables."""
+    init_db()
+    print("Initialized the database.")
+
+
+# ---------------------------------------------------------- auth & security
+
+@app.before_request
+def load_user_and_check_csrf():
+    user_id = session.get("user_id")
+    g.user = None
+    if user_id is not None:
+        g.user = get_db().execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+
+    if request.method == "POST":
+        token = session.get("csrf_token")
+        if not token or token != request.form.get("csrf_token"):
+            abort(400, "Your form expired. Please go back and try again.")
+
+
+@app.context_processor
+def inject_helpers():
+    if "csrf_token" not in session:
+        session["csrf_token"] = secrets.token_hex(16)
+    return {"csrf_token": session["csrf_token"]}
+
+
+def login_required(role=None):
+    def decorator(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            if g.user is None:
+                return redirect(url_for("login"))
+            if role and g.user["role"] != role:
+                abort(403)
+            return view(*args, **kwargs)
+        return wrapped
+    return decorator
+
+
+# ----------------------------------------------------------------- helpers
+
+@app.template_filter("time12")
+def time12(hhmm):
+    """'20:30' -> '8:30 PM' (easier to read than 24-hour time)."""
+    return datetime.strptime(hhmm, "%H:%M").strftime("%I:%M %p").lstrip("0")
+
+
+@app.template_filter("clock")
+def clock(iso_ts):
+    return datetime.fromisoformat(iso_ts).strftime("%I:%M %p").lstrip("0")
+
+
+def todays_schedule(user_id):
+    """Every dose the user should take today, with its status."""
+    today = date.today()
+    now = datetime.now()
+    rows = get_db().execute(
+        """
+        SELECT m.id AS med_id, m.name, m.dose, m.instructions, m.pills_per_dose,
+               m.pills_remaining, t.time_of_day, l.taken_at
+        FROM medications m
+        JOIN med_times t ON t.medication_id = m.id
+        LEFT JOIN dose_logs l ON l.medication_id = m.id
+             AND l.scheduled_date = ? AND l.scheduled_time = t.time_of_day
+        WHERE m.user_id = ? AND m.active = 1
+        ORDER BY t.time_of_day, m.name
+        """,
+        (today.isoformat(), user_id),
+    ).fetchall()
+
+    doses = []
+    for r in rows:
+        due_at = datetime.combine(today, datetime.strptime(r["time_of_day"], "%H:%M").time())
+        if r["taken_at"]:
+            status = "taken"
+        elif now > due_at + timedelta(minutes=MISSED_AFTER_MINUTES):
+            status = "missed"
+        elif now >= due_at:
+            status = "due"
+        else:
+            status = "upcoming"
+        doses.append({**dict(r), "status": status})
+    return doses
+
+
+def medications_with_supply(user_id):
+    db = get_db()
+    meds = db.execute(
+        "SELECT * FROM medications WHERE user_id = ? AND active = 1 ORDER BY name", (user_id,)
+    ).fetchall()
+    result = []
+    for m in meds:
+        times = [r["time_of_day"] for r in db.execute(
+            "SELECT time_of_day FROM med_times WHERE medication_id = ? ORDER BY time_of_day", (m["id"],))]
+        pills_per_day = m["pills_per_dose"] * max(len(times), 1)
+        days_left = m["pills_remaining"] // pills_per_day
+        result.append({**dict(m), "times": times, "days_left": days_left,
+                       "low": days_left < LOW_SUPPLY_DAYS})
+    return result
+
+
+def patient_dashboard_context(patient):
+    doses = todays_schedule(patient["id"])
+    contacts = get_db().execute(
+        "SELECT * FROM emergency_contacts WHERE user_id = ? ORDER BY id", (patient["id"],)
+    ).fetchall()
+    return {
+        "patient": patient,
+        "doses": doses,
+        "meds": medications_with_supply(patient["id"]),
+        "contacts": contacts,
+        "taken_count": sum(d["status"] == "taken" for d in doses),
+        "today": date.today(),
+    }
+
+
+def get_own_medication(med_id):
+    med = get_db().execute(
+        "SELECT * FROM medications WHERE id = ? AND user_id = ? AND active = 1",
+        (med_id, g.user["id"]),
+    ).fetchone()
+    if med is None:
+        abort(404)
+    return med
+
+
+def read_medication_form():
+    """Validate the add/edit medication form. Returns (data, errors)."""
+    f = request.form
+    errors = []
+    data = {
+        "name": f.get("name", "").strip(),
+        "dose": f.get("dose", "").strip(),
+        "instructions": f.get("instructions", "").strip(),
+        "times": sorted({t for t in f.getlist("times") if t.strip()}),
+    }
+    if not data["name"]:
+        errors.append("Please enter the medication name.")
+    if not data["dose"]:
+        errors.append("Please enter the dose (for example, 10 mg).")
+    if not data["times"]:
+        errors.append("Please choose at least one time to take it.")
+    if any(not TIME_RE.match(t) for t in data["times"]):
+        errors.append("One of the times is not valid.")
+    for field, label in (("pills_per_dose", "Pills per dose"), ("pills_remaining", "Pills on hand")):
+        try:
+            data[field] = int(f.get(field, ""))
+            if data[field] < 0 or (field == "pills_per_dose" and data[field] == 0):
+                raise ValueError
+        except ValueError:
+            errors.append(f"{label} must be a whole number.")
+    return data, errors
+
+
+# ------------------------------------------------------------------ routes
+
+@app.route("/")
+def index():
+    return redirect(url_for("dashboard" if g.user else "login"))
+
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+        role = request.form.get("role", "patient")
+        error = None
+        if not name or not email:
+            error = "Please enter your name and email."
+        elif len(password) < 8:
+            error = "Your password must be at least 8 characters."
+        elif role not in ("patient", "caregiver"):
+            error = "Please choose an account type."
+        if error is None:
+            db = get_db()
+            try:
+                cur = db.execute(
+                    "INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)",
+                    (name, email, generate_password_hash(password), role),
+                )
+                db.commit()
+            except sqlite3.IntegrityError:
+                error = "An account with that email already exists."
+            else:
+                session.clear()
+                session["user_id"] = cur.lastrowid
+                flash(f"Welcome to PillPal, {name}!", "success")
+                return redirect(url_for("dashboard"))
+        flash(error, "error")
+    return render_template("register.html")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        user = get_db().execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        if user and check_password_hash(user["password_hash"], request.form.get("password", "")):
+            session.clear()
+            session["user_id"] = user["id"]
+            return redirect(url_for("dashboard"))
+        flash("That email and password don't match. Please try again.", "error")
+    return render_template("login.html")
+
+
+@app.post("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.route("/dashboard")
+@login_required()
+def dashboard():
+    if g.user["role"] == "caregiver":
+        patients = get_db().execute(
+            """SELECT u.* FROM users u JOIN caregiver_links c ON c.patient_id = u.id
+               WHERE c.caregiver_id = ? ORDER BY u.name""",
+            (g.user["id"],),
+        ).fetchall()
+        summaries = []
+        for p in patients:
+            doses = todays_schedule(p["id"])
+            summaries.append({
+                "patient": p,
+                "total": len(doses),
+                "taken": sum(d["status"] == "taken" for d in doses),
+                "missed": sum(d["status"] == "missed" for d in doses),
+            })
+        return render_template("caregiver_home.html", summaries=summaries)
+    return render_template("dashboard.html", readonly=False, **patient_dashboard_context(g.user))
+
+
+@app.route("/patients/<int:patient_id>")
+@login_required(role="caregiver")
+def view_patient(patient_id):
+    patient = get_db().execute(
+        """SELECT u.* FROM users u JOIN caregiver_links c ON c.patient_id = u.id
+           WHERE u.id = ? AND c.caregiver_id = ?""",
+        (patient_id, g.user["id"]),
+    ).fetchone()
+    if patient is None:
+        abort(403)
+    return render_template("dashboard.html", readonly=True, **patient_dashboard_context(patient))
+
+
+# --- medications
+
+@app.route("/medications/new", methods=["GET", "POST"])
+@login_required(role="patient")
+def add_medication():
+    if request.method == "POST":
+        data, errors = read_medication_form()
+        if not errors:
+            db = get_db()
+            cur = db.execute(
+                """INSERT INTO medications (user_id, name, dose, pills_per_dose, pills_remaining, instructions)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (g.user["id"], data["name"], data["dose"], data["pills_per_dose"],
+                 data["pills_remaining"], data["instructions"]),
+            )
+            db.executemany("INSERT INTO med_times (medication_id, time_of_day) VALUES (?, ?)",
+                           [(cur.lastrowid, t) for t in data["times"]])
+            db.commit()
+            flash(f"{data['name']} was added.", "success")
+            return redirect(url_for("dashboard"))
+        for e in errors:
+            flash(e, "error")
+        return render_template("medication_form.html", med=data, max_times=MAX_TIMES_PER_DAY)
+    return render_template("medication_form.html", med=None, max_times=MAX_TIMES_PER_DAY)
+
+
+@app.route("/medications/<int:med_id>/edit", methods=["GET", "POST"])
+@login_required(role="patient")
+def edit_medication(med_id):
+    med = get_own_medication(med_id)
+    db = get_db()
+    if request.method == "POST":
+        data, errors = read_medication_form()
+        if not errors:
+            db.execute(
+                """UPDATE medications SET name = ?, dose = ?, pills_per_dose = ?,
+                   pills_remaining = ?, instructions = ? WHERE id = ?""",
+                (data["name"], data["dose"], data["pills_per_dose"], data["pills_remaining"],
+                 data["instructions"], med_id),
+            )
+            db.execute("DELETE FROM med_times WHERE medication_id = ?", (med_id,))
+            db.executemany("INSERT INTO med_times (medication_id, time_of_day) VALUES (?, ?)",
+                           [(med_id, t) for t in data["times"]])
+            db.commit()
+            flash(f"{data['name']} was updated.", "success")
+            return redirect(url_for("dashboard"))
+        for e in errors:
+            flash(e, "error")
+        return render_template("medication_form.html", med={**data, "id": med_id},
+                               max_times=MAX_TIMES_PER_DAY)
+    times = [r["time_of_day"] for r in db.execute(
+        "SELECT time_of_day FROM med_times WHERE medication_id = ? ORDER BY time_of_day", (med_id,))]
+    return render_template("medication_form.html", med={**dict(med), "times": times},
+                           max_times=MAX_TIMES_PER_DAY)
+
+
+@app.post("/medications/<int:med_id>/delete")
+@login_required(role="patient")
+def delete_medication(med_id):
+    med = get_own_medication(med_id)
+    # Soft delete so past dose history is kept.
+    get_db().execute("UPDATE medications SET active = 0 WHERE id = ?", (med_id,))
+    get_db().commit()
+    flash(f"{med['name']} was removed from your list.", "success")
+    return redirect(url_for("dashboard"))
+
+
+# --- dose logging
+
+@app.post("/doses/take")
+@login_required(role="patient")
+def take_dose():
+    med = get_own_medication(request.form.get("med_id", type=int))
+    time_of_day = request.form.get("time", "")
+    db = get_db()
+    if db.execute("SELECT 1 FROM med_times WHERE medication_id = ? AND time_of_day = ?",
+                  (med["id"], time_of_day)).fetchone() is None:
+        abort(400)
+
+    today = date.today().isoformat()
+    existing = db.execute(
+        "SELECT taken_at FROM dose_logs WHERE medication_id = ? AND scheduled_date = ? AND scheduled_time = ?",
+        (med["id"], today, time_of_day),
+    ).fetchone()
+    if existing:
+        flash(f"Careful! You already took your {time12(time_of_day)} {med['name']} "
+              f"at {clock(existing['taken_at'])}. Do not take it again.", "warning")
+        return redirect(url_for("dashboard"))
+
+    try:
+        db.execute(
+            "INSERT INTO dose_logs (medication_id, scheduled_date, scheduled_time, taken_at) VALUES (?, ?, ?, ?)",
+            (med["id"], today, time_of_day, datetime.now().isoformat(timespec="seconds")),
+        )
+        db.execute("UPDATE medications SET pills_remaining = MAX(pills_remaining - pills_per_dose, 0) WHERE id = ?",
+                   (med["id"],))
+        db.commit()
+    except sqlite3.IntegrityError:  # double-click race: the other request already logged it
+        flash(f"Careful! That {med['name']} dose was already marked as taken.", "warning")
+    else:
+        flash(f"Got it: {med['name']} ({time12(time_of_day)}) marked as taken.", "success")
+    return redirect(url_for("dashboard"))
+
+
+@app.post("/doses/undo")
+@login_required(role="patient")
+def undo_dose():
+    med = get_own_medication(request.form.get("med_id", type=int))
+    db = get_db()
+    cur = db.execute(
+        "DELETE FROM dose_logs WHERE medication_id = ? AND scheduled_date = ? AND scheduled_time = ?",
+        (med["id"], date.today().isoformat(), request.form.get("time", "")),
+    )
+    if cur.rowcount:
+        db.execute("UPDATE medications SET pills_remaining = pills_remaining + pills_per_dose WHERE id = ?",
+                   (med["id"],))
+        flash(f"Undone: {med['name']} is no longer marked as taken.", "success")
+    db.commit()
+    return redirect(url_for("dashboard"))
+
+
+# --- emergency contacts
+
+@app.route("/contacts", methods=["GET", "POST"])
+@login_required(role="patient")
+def contacts():
+    db = get_db()
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        phone = request.form.get("phone", "").strip()
+        relationship = request.form.get("relationship", "").strip()
+        if not name or not phone:
+            flash("Please enter a name and phone number.", "error")
+        else:
+            db.execute("INSERT INTO emergency_contacts (user_id, name, relationship, phone) VALUES (?, ?, ?, ?)",
+                       (g.user["id"], name, relationship, phone))
+            db.commit()
+            flash(f"{name} was added to your emergency contacts.", "success")
+            return redirect(url_for("contacts"))
+    rows = db.execute("SELECT * FROM emergency_contacts WHERE user_id = ? ORDER BY id",
+                      (g.user["id"],)).fetchall()
+    return render_template("contacts.html", contacts=rows)
+
+
+@app.post("/contacts/<int:contact_id>/delete")
+@login_required(role="patient")
+def delete_contact(contact_id):
+    get_db().execute("DELETE FROM emergency_contacts WHERE id = ? AND user_id = ?",
+                     (contact_id, g.user["id"]))
+    get_db().commit()
+    flash("Contact removed.", "success")
+    return redirect(url_for("contacts"))
+
+
+# --- caregiver sharing
+
+@app.route("/caregivers", methods=["GET", "POST"])
+@login_required(role="patient")
+def caregivers():
+    db = get_db()
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        caregiver = db.execute("SELECT * FROM users WHERE email = ? AND role = 'caregiver'",
+                               (email,)).fetchone()
+        if caregiver is None:
+            flash("No caregiver account uses that email. Ask them to sign up as a caregiver first.", "error")
+        else:
+            db.execute("INSERT OR IGNORE INTO caregiver_links (patient_id, caregiver_id) VALUES (?, ?)",
+                       (g.user["id"], caregiver["id"]))
+            db.commit()
+            flash(f"{caregiver['name']} can now see your dashboard.", "success")
+            return redirect(url_for("caregivers"))
+    rows = db.execute(
+        """SELECT u.id, u.name, u.email FROM users u JOIN caregiver_links c ON c.caregiver_id = u.id
+           WHERE c.patient_id = ? ORDER BY u.name""",
+        (g.user["id"],),
+    ).fetchall()
+    return render_template("caregivers.html", caregivers=rows)
+
+
+@app.post("/caregivers/<int:caregiver_id>/remove")
+@login_required(role="patient")
+def remove_caregiver(caregiver_id):
+    get_db().execute("DELETE FROM caregiver_links WHERE patient_id = ? AND caregiver_id = ?",
+                     (g.user["id"], caregiver_id))
+    get_db().commit()
+    flash("That caregiver can no longer see your dashboard.", "success")
+    return redirect(url_for("caregivers"))
+
+
+if __name__ == "__main__":
+    if not os.path.exists(app.config["DATABASE"]):
+        init_db()
+    app.run(debug=True)
