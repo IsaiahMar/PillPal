@@ -16,7 +16,7 @@
       {% if g.user.role == 'patient' %}
         <a href="{{ url_for('add_medication') }}">Add medication</a>
         <a href="{{ url_for('contacts') }}">Emergency contacts</a>
-        <a href="{{ url_for('caregivers') }}">Caregivers</a>
+        <a href="{{ url_for('caregivers') }}">Caregivers</a><a href="{{ url_for('doctors') }}">My doctors</a>
       {% endif %}
       <form method="post" action="{{ url_for('logout') }}" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
