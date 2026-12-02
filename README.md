@@ -206,3 +206,10 @@ instance/pillpal.db  Database file (created automatically, not committed)
    simple patterns, and pre-fill the form so the user can check and fix it before saving.
 4. **Tests:** Add `pytest` tests for take/undo, the duplicate-dose warning, and caregiver permissions.
 
+## Doctor portal
+
+Run `python migrate_doctors.py` once to upgrade an existing database without erasing records. It creates a backup before updating the user-role constraint. For a fresh sample database, `python seed.py` also creates `doctor@example.com` with password `password123`, assigned to Pat Demo (seeding erases existing data).
+
+Doctors sign in at `/doctor/login` and see only patients linked to their account. Patients manage access through **My doctors** (`/doctors`), using the doctor's email, and can stop sharing at any time. Public signup cannot create doctor accounts. Provision a doctor with `flask --app main create-doctor`. Doctor medication records are read-only; doctor notes still remain in the current tab only. Age and caregiver fields are omitted because they are not part of this record view.
+
+Run regression checks with `python -m unittest discover -s tests -v`.

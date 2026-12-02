@@ -277,6 +277,8 @@ def logout():
 @app.route("/dashboard")
 @login_required()
 def dashboard():
+    if g.user['role'] == 'doctor':
+        return redirect(url_for('doctor_dashboard'))
     if g.user["role"] == "caregiver":
         patients = get_db().execute(
             """SELECT u.* FROM users u JOIN caregiver_links c ON c.patient_id = u.id
@@ -499,7 +501,86 @@ def remove_caregiver(caregiver_id):
     return redirect(url_for("caregivers"))
 
 
-if __name__ == "__main__":
-    if not os.path.exists(app.config["DATABASE"]):
+
+@app.route('/doctor/login', methods=['GET', 'POST'])
+def doctor_login():
+    if request.method == 'POST':
+        user = get_db().execute("SELECT * FROM users WHERE email = ? AND role = 'doctor'",
+            (request.form.get('email', '').strip().lower(),)).fetchone()
+        if user and check_password_hash(user['password_hash'], request.form.get('password', '')):
+            session.clear()
+            session['user_id'] = user['id']
+            return redirect(url_for('doctor_dashboard'))
+        flash('Doctor email or password is incorrect.', 'error')
+    return render_template('doctor_login.html')
+
+
+@app.route('/doctors', methods=['GET', 'POST'])
+@login_required(role='patient')
+def doctors():
+    db = get_db()
+    if request.method == 'POST':
+        doctor = db.execute("SELECT id FROM users WHERE email = ? AND role = 'doctor'",
+            (request.form.get('email', '').strip().lower(),)).fetchone()
+        if doctor:
+            db.execute('INSERT OR IGNORE INTO doctor_links VALUES (?, ?)', (g.user['id'], doctor['id']))
+            db.commit()
+            flash('Your doctor can now view your medication records.', 'success')
+            return redirect(url_for('doctors'))
+        flash('No doctor account found with that email.', 'error')
+    rows = db.execute('SELECT u.id, u.name, u.email FROM users u JOIN doctor_links d ON d.doctor_id=u.id WHERE d.patient_id=?', (g.user['id'],)).fetchall()
+    return render_template('doctors.html', doctors=rows)
+
+
+@app.post('/doctors/<int:doctor_id>/remove')
+@login_required(role='patient')
+def remove_doctor(doctor_id):
+    get_db().execute('DELETE FROM doctor_links WHERE patient_id=? AND doctor_id=?', (g.user['id'], doctor_id))
+    get_db().commit()
+    return redirect(url_for('doctors'))
+
+
+@app.get('/doctor')
+def doctor_dashboard():
+    if g.user is None:
+        return redirect(url_for('doctor_login'))
+    if g.user['role'] != 'doctor':
+        abort(403)
+    rows = get_db().execute("SELECT u.* FROM users u JOIN doctor_links d ON d.patient_id=u.id WHERE d.doctor_id=? AND u.role='patient' ORDER BY u.name", (g.user['id'],)).fetchall()
+    patients = []
+    for user in rows:
+        doses = todays_schedule(user['id'])
+        confirmed = sum(d['status'] == 'taken' for d in doses)
+        overdue = any(d['status'] == 'missed' for d in doses)
+        medications = medications_with_supply(user['id'])
+        patients.append(dict(id=f"PP-{user['id']}", name=user['name'],
+            initials=''.join(part[0] for part in user['name'].split()[:2]),
+            status='Needs review' if overdue else ('Up to date' if doses else 'No schedule'),
+            confirmed=confirmed, scheduled=len(doses),
+            medications=[dict(name=m['name'], dose=m['dose'], time=', '.join(m['times']), remaining=m['pills_remaining'], status='Active') for m in medications],
+            activity=[f"{d['time_of_day']} · {d['name']} · {'Confirmed' if d['status']=='taken' else d['status'].capitalize()}" for d in doses]))
+    return render_template('doctor.html', patients=patients, today=date.today().isoformat(),
+        confirmed=sum(p['confirmed'] for p in patients), scheduled=sum(p['scheduled'] for p in patients),
+        review=sum(p['status']=='Needs review' for p in patients))
+
+
+@app.cli.command('create-doctor')
+def create_doctor():
+    import click
+    name = click.prompt('Doctor name').strip()
+    email = click.prompt('Doctor email').strip().lower()
+    password = click.prompt('Password', hide_input=True, confirmation_prompt=True)
+    if not name or not email or len(password) < 8:
+        raise click.ClickException('Name, email and a password of at least 8 characters are required.')
+    try:
+        get_db().execute("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,'doctor')", (name,email,generate_password_hash(password)))
+        get_db().commit()
+    except sqlite3.IntegrityError:
+        raise click.ClickException('An account already uses that email.')
+    click.echo('Doctor account created.')
+
+
+if __name__ == '__main__':
+    if not os.path.exists(app.config['DATABASE']):
         init_db()
-    app.run(debug=True)
+    app.run(host='127.0.0.1', port=5000)

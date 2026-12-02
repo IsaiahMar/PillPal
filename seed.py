@@ -31,6 +31,9 @@ def seed():
     db.execute("INSERT INTO caregiver_links (patient_id, caregiver_id) VALUES (?, ?)",
                (patient_id, caregiver_id))
 
+    doctor_id = db.execute("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,'doctor')", ('Dr. Taylor Demo','doctor@example.com',pw)).lastrowid
+    db.execute('INSERT INTO doctor_links VALUES (?,?)', (patient_id,doctor_id))
+
     meds = [
         # name, dose, pills/dose, pills left, notes, times
         ("Lisinopril", "10 mg", 1, 28, "Blood pressure", ["08:00"]),
