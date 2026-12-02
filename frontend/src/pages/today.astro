@@ -1,0 +1,11 @@
+---
+import Base from '../layouts/Base.astro'
+import AppSkeleton from '../components/AppSkeleton.astro'
+import AppPage from '../app/AppPage.jsx'
+---
+
+<Base title="Today">
+  <AppPage client:only="react" screen="today">
+    <AppSkeleton slot="fallback" />
+  </AppPage>
+</Base>

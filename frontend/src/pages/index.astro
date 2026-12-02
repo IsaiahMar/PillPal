@@ -1,0 +1,107 @@
+---
+import Base from '../layouts/Base.astro'
+import SiteHeader from '../components/SiteHeader.astro'
+import HeroStage from '../app/islands/HeroStage.jsx'
+import Story from '../app/islands/Story.jsx'
+import TryIt from '../app/islands/TryIt.jsx'
+
+const facts = [
+  { k: 'Type you can read without glasses', v: 'Set in Atkinson Hyperlegible, a typeface designed with the Braille Institute for readers with low vision.' },
+  { k: 'Buttons you can’t miss', v: 'Every action is a large, plainly worded button. No swiping, no hidden menus, no icons to decode.' },
+  { k: 'Help on every page', v: 'Your emergency contacts and 911 sit in the top bar, one tap away, wherever you are in the app.' },
+  { k: 'You decide who sees what', v: 'Family members only see what you choose to share. PillPal never sells or shares your data.' },
+]
+---
+
+<Base>
+  <SiteHeader />
+  <main id="main" transition:name="main">
+    <!-- Hero: the headline sits behind the organizer, so today's pills rise in front of the words. -->
+    <section class="relative overflow-hidden pt-24 sm:pt-28">
+      <h1 class="kinetic relative z-0 text-center text-[clamp(3.6rem,13vw,11.5rem)] font-[800] leading-[0.84] tracking-[-0.045em]">
+        <span class="rise block"><span>Never miss</span></span>
+        <span class="rise block [--d:120ms]"><span>a dose.</span></span>
+      </h1>
+
+      <div aria-hidden="true" class="relative z-10 -mt-[clamp(3rem,9vw,8rem)] h-[clamp(16rem,36vw,30rem)]">
+        <HeroStage client:load />
+      </div>
+
+      <div class="container-app relative z-20 grid items-end gap-8 pb-24 lg:grid-cols-[minmax(0,30rem)_1fr]">
+        <p class="text-lg text-ink-2">
+          PillPal shows exactly what to take today, counts the pills you have left, and keeps family and
+          emergency contacts one tap away. Made for older adults and the people who help them.
+        </p>
+        <div class="flex flex-wrap items-center gap-3 lg:justify-end">
+          <a href="/signup" class="btn btn-lg btn-primary btn-pill px-7">Create a free account</a>
+          <a href="#how" class="btn btn-lg btn-secondary btn-pill px-7">See how it works</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- The scroll story: the one dark, bold moment on the page. -->
+    <Story client:visible />
+
+    <!-- Interactive: the real Today screen pattern, with made-up medicines. -->
+    <section id="try" aria-labelledby="try-title" class="container-app grid scroll-mt-24 items-center gap-12 py-28 lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:gap-20">
+      <div>
+        <h2 id="try-title" class="display text-[clamp(2.4rem,5vw,4.25rem)] leading-[0.95]">Go on, take your morning pills.</h2>
+        <p class="mt-6 max-w-md text-lg text-ink-2">
+          This is the Today screen, with made-up medicines. Mark one taken, then try to take it again.
+          PillPal notices, and won’t let a dose be counted twice.
+        </p>
+      </div>
+      <TryIt client:visible />
+    </section>
+
+    <section aria-labelledby="facts-title" class="border-t border-line bg-surface">
+      <div class="container-app py-24">
+        <h2 id="facts-title" class="display max-w-3xl text-[clamp(2.2rem,4.4vw,3.6rem)] leading-[0.98]">
+          Designed for 80-year-old eyes and hands first.
+        </h2>
+        <dl class="mt-14 border-t border-ink">
+          {facts.map((f) => (
+            <div class="fact grid gap-2 border-b border-line py-7 md:grid-cols-[minmax(0,22rem)_1fr] md:gap-10">
+              <dt class="display text-xl font-[650] tracking-[-0.02em]">{f.k}</dt>
+              <dd class="max-w-xl text-ink-2">{f.v}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </section>
+
+    <section id="safety" aria-labelledby="safety-title" class="scroll-mt-24 bg-brand text-white">
+      <div class="container-app flex flex-col gap-10 py-24 lg:flex-row lg:items-end lg:justify-between">
+        <div class="max-w-3xl">
+          <h2 id="safety-title" class="display text-[clamp(2.6rem,7vw,6rem)] leading-[0.9] text-white">Start with one medicine.</h2>
+          <p class="mt-6 max-w-xl text-white/80">
+            PillPal reminds and records. It never changes your doses or gives medical advice.
+            Always follow your doctor’s and pharmacist’s instructions.
+          </p>
+        </div>
+        <a href="/signup" class="btn btn-lg btn-pill shrink-0 bg-white px-8 text-ink hover:bg-canvas">Create a free account</a>
+      </div>
+    </section>
+
+    <footer class="container-app flex flex-wrap items-center justify-between gap-4 py-8 text-sm text-ink-3">
+      <span>PillPal is a class prototype. Use made-up test data only.</span>
+      <a href="#main" class="hover:text-ink">Back to top</a>
+    </footer>
+  </main>
+</Base>
+
+<script>
+  import Lenis from 'lenis'
+
+  // Smooth, weighted scrolling on the landing page only. Off for reduced motion.
+  let lenis: Lenis | null = null
+  function start() {
+    if (!document.querySelector('.kinetic')) return
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    lenis = new Lenis({ lerp: 0.1, anchors: { offset: -24 } })
+    const raf = (t: number) => { lenis?.raf(t); if (lenis) requestAnimationFrame(raf) }
+    requestAnimationFrame(raf)
+  }
+  document.addEventListener('astro:page-load', start)
+  document.addEventListener('astro:before-swap', () => { lenis?.destroy(); lenis = null })
+</script>
