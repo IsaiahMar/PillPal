@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 from functools import wraps
 
 from flask import (Flask, abort, flash, g, redirect, render_template, request,
-                   send_from_directory, session, url_for)
+                   send_from_directory, session, url_for, jsonify)
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from ml.predict import predict_today
@@ -586,16 +586,170 @@ def doctor_dashboard():
         confirmed = sum(d['status'] == 'taken' for d in doses)
         overdue = any(d['status'] == 'missed' for d in doses)
         medications = medications_with_supply(user['id'])
-        patients.append(dict(id=f"PP-{user['id']}", name=user['name'],
+        patients.append(dict(patient_id=user['id'], id=f"PP-{user['id']}", name=user['name'],
             initials=''.join(part[0] for part in user['name'].split()[:2]),
             status='Needs review' if overdue else ('Up to date' if doses else 'No schedule'),
             confirmed=confirmed, scheduled=len(doses),
-            medications=[dict(name=m['name'], dose=m['dose'], time=', '.join(m['times']), remaining=m['pills_remaining'], status='Active') for m in medications],
+            medications=[dict(name=m['name'], dose=m['dose'], time=', '.join(m['times']), remaining=m['pills_remaining'], status='Active', instructions=m['instructions']) for m in medications],
             activity=[f"{d['time_of_day']} · {d['name']} · {'Confirmed' if d['status']=='taken' else d['status'].capitalize()}" for d in doses]))
     return render_template('doctor.html', patients=patients, today=date.today().isoformat(),
         confirmed=sum(p['confirmed'] for p in patients), scheduled=sum(p['scheduled'] for p in patients),
         review=sum(p['status']=='Needs review' for p in patients))
 
+
+
+def assigned_patient(patient_id):
+    if g.user is None or g.user['role'] != 'doctor':
+        abort(403)
+    if not get_db().execute('SELECT 1 FROM doctor_links WHERE patient_id=? AND doctor_id=?',
+                           (patient_id, g.user['id'])).fetchone():
+        abort(403)
+
+
+@app.get('/doctor/patients/<int:patient_id>/records')
+def doctor_records(patient_id):
+    assigned_patient(patient_id)
+    days = request.args.get('days', '7')
+    if days not in ('7', '30'):
+        abort(400)
+    start = (date.today() - timedelta(days=int(days)-1)).isoformat()
+    db = get_db()
+    history = db.execute(
+        """SELECT m.name, l.scheduled_date, l.scheduled_time, l.taken_at
+        FROM dose_logs l JOIN medications m ON m.id=l.medication_id
+        WHERE m.user_id=? AND l.scheduled_date BETWEEN ? AND ?
+        ORDER BY l.scheduled_date DESC, l.scheduled_time DESC""",
+        (patient_id, start, date.today().isoformat())).fetchall()
+    notes = db.execute(
+        """SELECT n.id,n.body,n.created_at,u.name AS author FROM doctor_notes n
+        JOIN users u ON u.id=n.doctor_id WHERE n.patient_id=? AND n.doctor_id=?
+        ORDER BY n.id DESC""", (patient_id,g.user['id'])).fetchall()
+    review = db.execute('SELECT reviewed_at,follow_up FROM doctor_reviews WHERE patient_id=? AND doctor_id=?',
+                        (patient_id,g.user['id'])).fetchone()
+    response = jsonify(history=[dict(x) for x in history], notes=[dict(x) for x in notes], review=dict(review) if review else None)
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.post('/doctor/patients/<int:patient_id>/notes')
+def save_doctor_note(patient_id):
+    assigned_patient(patient_id)
+    body = request.form.get('body','').strip()
+    if not 1 <= len(body) <= 2000:
+        return jsonify(error='Enter a note of 1–2000 characters.'), 400
+    get_db().execute('INSERT INTO doctor_notes(patient_id,doctor_id,body) VALUES(?,?,?)',
+                     (patient_id,g.user['id'],body))
+    get_db().commit()
+    return jsonify(saved=True), 201
+
+
+@app.post('/doctor/patients/<int:patient_id>/review')
+def save_doctor_review(patient_id):
+    assigned_patient(patient_id)
+    follow_up = request.form.get('follow_up','').strip()
+    if follow_up:
+        try:
+            if date.fromisoformat(follow_up) < date.today():
+                raise ValueError()
+        except ValueError:
+            return jsonify(error='Choose today or a future follow-up date.'), 400
+    reviewed_at = datetime.now().astimezone().isoformat(timespec='seconds')
+    get_db().execute("""INSERT INTO doctor_reviews VALUES(?,?,?,?)
+        ON CONFLICT(patient_id,doctor_id) DO UPDATE SET reviewed_at=excluded.reviewed_at,follow_up=excluded.follow_up""",
+        (patient_id,g.user['id'],reviewed_at,follow_up or None))
+    get_db().commit()
+    return jsonify(saved=True)
+
+
+def conversation_access(conversation_id):
+    if g.user is None or g.user['role'] not in ('patient','doctor'):
+        abort(403)
+    row = get_db().execute("""SELECT c.* FROM conversations c JOIN doctor_links d
+        ON d.patient_id=c.patient_id AND d.doctor_id=c.doctor_id
+        WHERE c.id=? AND (c.patient_id=? OR c.doctor_id=?)""",
+        (conversation_id,g.user['id'],g.user['id'])).fetchone()
+    if row is None:
+        abort(403)
+    return row
+
+
+@app.get('/messages')
+@login_required()
+def messages_page():
+    if g.user['role'] not in ('patient','doctor'):
+        abort(403)
+    doctors, medications = [], []
+    if g.user['role'] == 'patient':
+        doctors = get_db().execute('SELECT u.id,u.name FROM users u JOIN doctor_links d ON d.doctor_id=u.id WHERE d.patient_id=?', (g.user['id'],)).fetchall()
+        medications = get_db().execute('SELECT id,name FROM medications WHERE user_id=? AND active=1', (g.user['id'],)).fetchall()
+    return render_template('messages.html', doctors=doctors, medications=medications)
+
+
+@app.get('/api/conversations')
+def conversations_list():
+    if g.user is None or g.user['role'] not in ('patient','doctor'):
+        abort(403)
+    rows = get_db().execute("""SELECT c.id,c.subject, p.name AS patient, d.name AS doctor,
+        med.name AS medication,
+        (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id AND m.sender_id!=? AND m.read_at IS NULL) AS unread
+        FROM conversations c JOIN doctor_links link ON link.patient_id=c.patient_id AND link.doctor_id=c.doctor_id
+        JOIN users p ON p.id=c.patient_id JOIN users d ON d.id=c.doctor_id
+        LEFT JOIN medications med ON med.id=c.medication_id
+        WHERE c.patient_id=? OR c.doctor_id=?
+        ORDER BY (SELECT MAX(id) FROM messages WHERE conversation_id=c.id) DESC""",
+        (g.user['id'],g.user['id'],g.user['id'])).fetchall()
+    response=jsonify([dict(x) for x in rows]); response.headers['Cache-Control']='no-store'
+    return response
+
+
+@app.post('/api/conversations')
+@login_required(role='patient')
+def start_conversation():
+    doctor_id=request.form.get('doctor_id','')
+    subject=request.form.get('subject','').strip()
+    body=request.form.get('body','').strip()
+    medication_id=request.form.get('medication_id','') or None
+    db=get_db()
+    if not db.execute('SELECT 1 FROM doctor_links WHERE patient_id=? AND doctor_id=?',(g.user['id'],doctor_id)).fetchone():
+        abort(403)
+    if medication_id and not db.execute('SELECT 1 FROM medications WHERE id=? AND user_id=? AND active=1',(medication_id,g.user['id'])).fetchone():
+        abort(403)
+    if not 1 <= len(subject) <= 120 or not 1 <= len(body) <= 4000:
+        return jsonify(error='Enter a subject (1–120 characters) and message (1–4000 characters).'),400
+    cid=db.execute('INSERT INTO conversations(patient_id,doctor_id,medication_id,subject) VALUES(?,?,?,?)',
+        (g.user['id'],doctor_id,medication_id,subject)).lastrowid
+    db.execute('INSERT INTO messages(conversation_id,sender_id,body) VALUES(?,?,?)',(cid,g.user['id'],body))
+    db.commit()
+    return jsonify(id=cid),201
+
+
+@app.get('/api/conversations/<int:conversation_id>')
+def conversation_messages(conversation_id):
+    conversation_access(conversation_id)
+    rows=get_db().execute('SELECT m.id,m.body,m.created_at,m.sender_id,u.name AS author FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.conversation_id=? ORDER BY m.id',(conversation_id,)).fetchall()
+    response=jsonify([dict(x) for x in rows]);response.headers['Cache-Control']='no-store'
+    return response
+
+
+@app.post('/api/conversations/<int:conversation_id>/read')
+def read_conversation(conversation_id):
+    conversation_access(conversation_id)
+    try: through_id=int(request.form.get('through_id','0'))
+    except ValueError: abort(400)
+    get_db().execute("UPDATE messages SET read_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE conversation_id=? AND sender_id!=? AND id<=? AND read_at IS NULL",(conversation_id,g.user['id'],through_id))
+    get_db().commit()
+    return jsonify(ok=True)
+
+
+@app.post('/api/conversations/<int:conversation_id>/reply')
+def reply_conversation(conversation_id):
+    conversation_access(conversation_id)
+    body=request.form.get('body','').strip()
+    if not 1 <= len(body) <= 4000:
+        return jsonify(error='Enter a message of 1–4000 characters.'),400
+    get_db().execute('INSERT INTO messages(conversation_id,sender_id,body) VALUES(?,?,?)',(conversation_id,g.user['id'],body))
+    get_db().commit()
+    return jsonify(ok=True),201
 
 @app.cli.command('create-doctor')
 def create_doctor():

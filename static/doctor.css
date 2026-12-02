@@ -8,3 +8,5 @@
 .doctor-header .portal-title{grid-column:2;text-align:center;font-size:20px;font-weight:600;white-space:nowrap}
 .doctor-header .profile{grid-column:3;justify-self:end;font-size:14px;margin:0}
 @media(max-width:850px){.doctor-header{grid-template-columns:1fr 1fr}.doctor-header .portal-title{grid-column:1 / -1;grid-row:2}.doctor-header .profile{grid-column:2;grid-row:1}.doctor-header .brand{font-size:26px}}
+
+#save-review{margin-top:14px}#saved-notes p{white-space:pre-wrap;overflow-wrap:anywhere}#dose-history{max-height:320px;overflow-y:auto}#saved-notes{margin-top:18px}

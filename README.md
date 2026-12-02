@@ -317,6 +317,13 @@ instance/pillpal.db  Database file (created automatically, not committed)
 
 Run `python migrate_doctors.py` once to upgrade an existing database without erasing records. It creates a backup before updating the user-role constraint. For a fresh sample database, `python seed.py` also creates `doctor@example.com` with password `password123`, assigned to Pat Demo (seeding erases existing data).
 
-Doctors sign in at `/doctor/login` and see only patients linked to their account. Patients manage access through **My doctors** (`/doctors`), using the doctor's email, and can stop sharing at any time. Public signup cannot create doctor accounts. Provision a doctor with `flask --app main create-doctor`. Doctor medication records are read-only; doctor notes still remain in the current tab only. Age and caregiver fields are omitted because they are not part of this record view.
+Doctors sign in at `/doctor/login` and see only patients linked to their account. Patients manage access through **My doctors** (`/doctors`), using the doctor's email, and can stop sharing at any time. Public signup cannot create doctor accounts. Provision a doctor with `flask --app main create-doctor`. Doctor medication records are read-only; doctor notes are stored privately for their author with timestamps. Age and caregiver fields are omitted because they are not part of this record view.
 
 Run all Version B tests (app, ML and doctor portal) with `python -m pytest`.
+
+### Doctor follow-up workflow
+Run `python migrate_doctors.py` before using the new notes and review controls with an existing database. The additive migration preserves records and can be run repeatedly. Doctors can save private patient notes, review recorded dose confirmations for 7 or 30 days, and mark a record reviewed with an optional follow-up date. Reviews never change dose confirmations. Historical schedules are not stored, so history lists actual confirmation records rather than reconstructing missed doses. Revoking a patient assignment blocks all notes/history/review endpoints. Follow-up dates are recorded only; they do not send reminders.
+
+### Patient–doctor messages
+
+Run `python migrate_doctors.py` to add conversations and message tables without resetting data. `/messages` is available to patients and doctors from their navigation. Patients start general questions or link one of their active medications; only the selected assigned doctor can read and reply. Each participant sees unread counts. The page refreshes every 15 seconds while visible, and offers manual refresh. Assignment revocation blocks viewing, replying, and read updates. Messages are plain text, persist in SQLite, and are separate from private doctor notes. No email notifications or attachments are included. Messages are not monitored for emergencies.
