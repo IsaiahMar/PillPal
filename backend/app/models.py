@@ -1,0 +1,96 @@
+from datetime import datetime, time
+
+from sqlalchemy import Boolean, ForeignKey, Integer, String, Time, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+from .timeutil import UTCDateTime, utcnow
+
+ALL_DAYS = "0123456"  # Monday=0 ... Sunday=6
+
+
+class Profile(Base):
+    """One row per Supabase auth user. `id` is the Supabase user id (JWT `sub`)."""
+
+    __tablename__ = "profiles"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), default="")
+    full_name: Mapped[str] = mapped_column(String(120))
+    role: Mapped[str] = mapped_column(String(16))  # "patient" | "caregiver"
+    timezone: Mapped[str] = mapped_column(String(64), default="America/New_York")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class CareLink(Base):
+    """A patient grants a caregiver read access. Used in weeks 10-12."""
+
+    __tablename__ = "care_links"
+    __table_args__ = (UniqueConstraint("patient_id", "caregiver_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
+    caregiver_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | accepted
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class Medication(Base):
+    __tablename__ = "medications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    dose: Mapped[str] = mapped_column(String(60))  # free text, e.g. "10 mg"
+    instructions: Mapped[str] = mapped_column(String(255), default="")
+    pills_remaining: Mapped[int] = mapped_column(Integer, default=0)
+    pills_per_dose: Mapped[int] = mapped_column(Integer, default=1)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    schedule_times: Mapped[list["ScheduleTime"]] = relationship(
+        back_populates="medication",
+        cascade="all, delete-orphan",
+        order_by="ScheduleTime.time_of_day",
+    )
+
+
+class ScheduleTime(Base):
+    __tablename__ = "schedule_times"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    medication_id: Mapped[int] = mapped_column(ForeignKey("medications.id"), index=True)
+    time_of_day: Mapped[time] = mapped_column(Time)  # patient's local clock time
+    days_of_week: Mapped[str] = mapped_column(String(7), default=ALL_DAYS)
+
+    medication: Mapped[Medication] = relationship(back_populates="schedule_times")
+
+
+class DoseEvent(Base):
+    """One scheduled dose. The unique constraint makes double-logging impossible."""
+
+    __tablename__ = "dose_events"
+    __table_args__ = (UniqueConstraint("medication_id", "scheduled_for"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    medication_id: Mapped[int] = mapped_column(ForeignKey("medications.id"), index=True)
+    scheduled_for: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending | taken | missed
+    taken_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    logged_by: Mapped[str | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
+    # How many pills were subtracted when marked taken, so Undo restores exactly that.
+    pills_deducted: Mapped[int] = mapped_column(Integer, default=0)
+    # Set by the missed-dose job (weeks 10-12) so the caregiver is emailed only once.
+    caregiver_notified_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+    medication: Mapped[Medication] = relationship()
+
+
+class EmergencyContact(Base):
+    __tablename__ = "emergency_contacts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    phone: Mapped[str] = mapped_column(String(30))
+    relationship: Mapped[str] = mapped_column(String(60), default="")

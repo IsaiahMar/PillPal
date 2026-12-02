@@ -1,9 +1,25 @@
+# Python
 __pycache__/
 *.pyc
 .venv/
 venv/
+.pytest_cache/
+*.db
 instance/
+
+# Node
+node_modules/
+dist/
+
+# Secrets
 .env
+.env.local
+
+.DS_Store
+.playwright-mcp/
+
+# Astro
+.astro/
 
 # trained models are rebuilt with: python -m ml.train
 ml/models/*.joblib

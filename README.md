@@ -1,9 +1,142 @@
 # PillPal
 
-A medication tracker for older adults and the family members who help them.
-This is the end-of-semester prototype. It uses **made-up test data only**: never enter real patient information.
+Medication reminders, dose tracking, and caregiver peace of mind, designed for older adults.
 
-## Getting started
+> Class prototype: use **made-up test data only**, never real patient information.
+
+This repo currently holds **two builds of PillPal**. They live in separate files and don't affect each other. The team will pick one to carry forward.
+
+| | Version A: FastAPI + Astro | Version B: Flask |
+|---|---|---|
+| Where | `backend/`, `frontend/` | `main.py`, `templates/`, `static/`, `schema.sql`, `seed.py` |
+| Run | see [Version A](#version-a-fastapi--astro) | `python seed.py && python main.py` → http://127.0.0.1:5000 |
+| Demo logins | rose@ / dana@example.com, password `pillpal123` | pat@ / care@example.com, password `password123` |
+
+---
+
+## Version A: FastAPI + Astro
+
+**Stack:** Astro (static pages + React islands) · Tailwind v4 · React Three Fiber (3D) · FastAPI (Python) · Supabase (Auth + Postgres)
+
+### Quick demo (no Supabase needed)
+```bash
+# terminal 1
+cd backend && uv sync
+DEV_LOGIN=true SUPABASE_JWT_SECRET=any-long-random-string-for-local-demos uv run uvicorn app.main:app --reload
+# terminal 2
+cd frontend && npm install
+PUBLIC_DEV_LOGIN=true npm run dev
+```
+Open <http://localhost:5173> and sign in with a demo account (password **pillpal123**):
+
+| Email | Who |
+|---|---|
+| rose@example.com | Patient (add medicines to see the 3D dashboard) |
+| dana@example.com | Caregiver |
+
+Demo mode is for local use only. It's off unless `DEV_LOGIN=true` is set.
+
+### First-time setup
+
+#### 1. Supabase (one person does this, then shares the keys privately with the team)
+1. Create a free project at <https://supabase.com>.
+2. **Authentication → Providers → Email**: keep enabled. For faster testing you can turn off
+   "Confirm email".
+3. From **Project Settings → API** copy the **Project URL** and the **anon/publishable key**.
+4. From **Project Settings → Database → Connection string** copy the **Session pooler** URI
+   (optional: skip it to use a local SQLite file while developing).
+
+#### 2. Backend
+Requires [uv](https://docs.astral.sh/uv/) (`brew install uv` or `pip install uv`).
+```bash
+cd backend
+cp .env.example .env        # fill in SUPABASE_URL (and DATABASE_URL if using Supabase Postgres)
+uv sync
+uv run uvicorn app.main:app --reload
+```
+API docs: <http://localhost:8000/docs>. Tables are created automatically on startup.
+
+#### 3. Frontend
+Requires Node 20+.
+```bash
+cd frontend
+cp .env.example .env        # fill in PUBLIC_SUPABASE_URL and PUBLIC_SUPABASE_ANON_KEY
+npm install
+npm run dev
+```
+Open <http://localhost:5173>.
+
+#### Tests
+```bash
+cd backend && uv run pytest
+```
+
+### How it works
+- **Login:** Supabase handles sign-up, sign-in and password reset. The frontend sends the
+  access token to the API as `Authorization: Bearer …`; `backend/app/auth.py` verifies it.
+- **Profiles:** first login → "Welcome" page → `PUT /api/me` stores name, role
+  (patient/caregiver) and time zone.
+- **Doses:** each medicine has schedule times. `GET /api/today` creates that day's
+  `DoseEvent` rows (one per medicine per time) in the patient's time zone. A unique constraint
+  plus a conditional update make double-logging impossible; a second "take" returns
+  `409 "You already took this dose at 8:02 AM."`
+- **Pill counts:** taking a dose subtracts `pills_per_dose` (never below 0); Undo restores
+  exactly what was subtracted.
+- **Times:** everything is stored in UTC and shown in the patient's time zone.
+
+| Endpoint | What it does |
+|---|---|
+| `GET/PUT /api/me` | Read / create profile |
+| `GET/POST /api/medications`, `GET/PUT/DELETE /api/medications/{id}` | Manage medicines |
+| `GET /api/today` | Today's doses with status: taken / due / missed / upcoming |
+| `POST /api/doses/{id}/take`, `/undo` | Log or undo a dose |
+| `GET/POST /api/contacts`, `DELETE /api/contacts/{id}` | Emergency contacts |
+
+### Feature status (scope doc numbering)
+| # | Feature | Status |
+|---|---|---|
+| 1 | Patient & caregiver accounts | ✅ accounts · ⏳ caregiver invites (weeks 10–12) |
+| 2 | Daily dashboard | ✅ |
+| 3 | Guided add-medication form | ✅ |
+| 4 | Prescription label scan (OCR) | ⏳ weeks 10–12 |
+| 5 | One-click dose + double-dose warning | ✅ |
+| 6 | Pills-left count | ✅ |
+| 7 | Reminders (email / browser) | ⏳ weeks 7–9 |
+| 8 | Caregiver view + missed-dose email | ⏳ weeks 10–12 (`CareLink`, `caregiver_notified_at` already in schema) |
+| 9 | Emergency contacts on every page | ✅ |
+| 10 | Large text, high contrast, big buttons | ✅ |
+
+### Frontend structure (Astro)
+| Path | What it is |
+|---|---|
+| `src/pages/*.astro` | One file per URL: `/`, `/signin`, `/signup`, `/welcome`, `/today`, `/medicines`, `/medicines/new`, `/medicines/edit?id=`, `/contacts` |
+| `src/app/AppPage.jsx` | The React island every signed-in page mounts: auth check, then top navbar + the screen |
+| `src/app/screens/` | Today, Medicines, MedicineForm, Contacts |
+| `src/three/` | 3D: blister pack (Today, front page) and capsule (sign-in). Lazy-loaded, hidden from screen readers |
+| `src/styles.css` | Design tokens (`@theme`) and the few shared classes: `btn`, `panel`, `field`, `notice` |
+
+Page changes use Astro view transitions (`<ClientRouter />` in `layouts/Base.astro`).
+
+### Design system (clinical clean)
+- Warm-white canvas `#FAFAF7`, white panels with 1px `#E7E5DF` borders, no gradients or glow.
+- One brand colour, deep teal `#0F766E`. Status colours (green/amber/red) always come with a text label.
+- One typeface: **Atkinson Hyperlegible Next**, designed for low-vision readers. Body text 16px.
+- 3D is used once per page as the hero (blister pack), never as decoration.
+- The weekly chart follows the dataviz checklist: one validated hue (`#0D9488`), hover tooltips, and a screen-reader table.
+- Each medicine has a fixed capsule colour (`src/lib/colors.js`) used everywhere it appears.
+
+### Team workflow
+- Branch per feature → pull request → one teammate reviews → merge to `main`.
+- Never commit `.env` / `.env.local` (already in `.gitignore`).
+- Before real data: replace `create_all` with Alembic migrations.
+
+---
+
+## Version B: Flask
+
+A medication tracker for older adults and the family members who help them.
+
+### Getting started
 
 You need Python 3.10 or newer.
 
@@ -25,10 +158,11 @@ Demo logins (password `password123`):
 |-----------|--------------------|
 | Patient   | pat@example.com    |
 | Caregiver | care@example.com   |
+| Doctor    | doctor@example.com (sign in at `/doctor/login`) |
 
 To start with an empty database instead, run `flask --app main init-db`.
 
-## Machine learning: missed-dose risk prediction
+### Machine learning: missed-dose risk prediction
 
 PillPal predicts which of today's doses a patient is likely to **miss**, before it happens.
 A high-risk dose gets a "Heads up: this is a dose you sometimes miss" note on the patient's
@@ -43,7 +177,7 @@ dashboard, and caregivers see "1 later today likely to be missed" so they can ca
 | **Split** | By patient, 70 / 15 / 15: test patients are never seen in training |
 | **Main metric** | PR-AUC (good for imbalanced classes: most doses are taken) |
 
-### Data: `ml/simulate.py`
+#### Data: `ml/simulate.py`
 
 Each simulated patient has hidden habits: a baseline adherence level, missing evening doses
 (often worse on weekends), missing midday doses, more misses with more pills per day,
@@ -52,7 +186,7 @@ getting worse over time. The model never sees these traits. It only sees which d
 taken, the same information the real app stores, and has to learn the habits from that.
 Default: 400 patients × 90 days ≈ 187,000 doses, 30% missed.
 
-### Features: `ml/features.py`
+#### Features: `ml/features.py`
 
 Time of day, day of week, weekend, doses per day for this medication and in total, pills
 per dose, and adherence history: the last 7 days overall and for this medication, the last
@@ -61,7 +195,7 @@ yesterday, the current streak, and how much history exists. Training and the liv
 **the same feature code**, and a unit test (`test_no_data_leakage`) proves that no feature
 looks at the future.
 
-### Results (test set, 60 unseen patients)
+#### Results (test set, 60 unseen patients)
 
 | Model | PR-AUC | ROC-AUC | Brier ↓ | F1 |
 |---|---|---|---|---|
@@ -77,7 +211,7 @@ that ceiling. The most important features are recent overall adherence, this dos
 adherence, and whether it was missed yesterday. The full numbers are in
 `ml/models/metrics.json`, written by every training run.
 
-### Limitations (worth saying in your presentation)
+#### Limitations (worth saying in your presentation)
 
 - The model learns the simulator's patterns. Real patients behave differently, so the next
   step would be retraining on consented data from user testing.
@@ -85,7 +219,7 @@ adherence, and whether it was missed yesterday. The full numbers are in
 - The app assumes a medication's schedule hasn't changed when it rebuilds past doses.
 - The model gives a heads-up, not medical advice, and it never changes a dose.
 
-### Ideas to improve it (team tasks)
+#### Ideas to improve it (team tasks)
 
 - Close more of the gap to the oracle: try new features (for example, "missed any dose
   earlier today"), tune gradient boosting, or detect "bad day" streaks better.
@@ -93,7 +227,7 @@ adherence, and whether it was missed yesterday. The full numbers are in
 - Explain each warning ("You missed 3 of the last 4 Saturday evening doses").
 - Use risk to send an extra reminder for high-risk doses (connects to feature #7).
 
-## Mobile app
+### Mobile app
 
 PillPal is a **Progressive Web App (PWA)**: the same website can be installed on a phone's
 home screen, where it opens full-screen with its own icon and a bottom tab bar.
@@ -125,7 +259,7 @@ The PWA files are `static/manifest.webmanifest`, `static/sw.js` (service worker)
 `static/app.js` (install banner) and `static/icons/`. Pages are never served from cache, so
 medication status is always current. Offline, the app shows a "No internet" page instead.
 
-## Project layout
+### Project layout
 
 ```
 main.py              Flask app: routes, database helpers, dose logic
@@ -142,7 +276,7 @@ static/style.css     Large-text, high-contrast styles
 instance/pillpal.db  Database file (created automatically, not committed)
 ```
 
-## Feature checklist (from the scope doc)
+### Feature checklist (from the scope doc)
 
 | # | Feature | Status |
 |---|---------|--------|
@@ -158,7 +292,7 @@ instance/pillpal.db  Database file (created automatically, not committed)
 | 10 | Large text, high contrast, big labeled buttons | ✅ Done (keep testing) |
 | ML | Missed-dose risk prediction (trained model) | ✅ Done (see above) |
 
-## How it works
+### How it works
 
 - A dose is **due** from its scheduled time, and **missed** 60 minutes after it if it is
   still not marked taken (`MISSED_AFTER_MINUTES` in `main.py`).
@@ -167,7 +301,7 @@ instance/pillpal.db  Database file (created automatically, not committed)
 - Removing a medication hides it but keeps its dose history.
 - Every form includes a CSRF token, and passwords are stored hashed.
 
-## Suggested next steps
+### Suggested next steps
 
 1. **Reminders (#7):** JavaScript on the dashboard that asks for notification permission
    and shows a browser notification when a dose becomes due. Email reminders need a
@@ -178,3 +312,11 @@ instance/pillpal.db  Database file (created automatically, not committed)
    (for example `pytesseract` or EasyOCR), pull out the name, dose and directions with
    simple patterns, and pre-fill the form so the user can check and fix it before saving.
 4. **ML:** see "Ideas to improve it" above.
+
+### Doctor portal
+
+Run `python migrate_doctors.py` once to upgrade an existing database without erasing records. It creates a backup before updating the user-role constraint. For a fresh sample database, `python seed.py` also creates `doctor@example.com` with password `password123`, assigned to Pat Demo (seeding erases existing data).
+
+Doctors sign in at `/doctor/login` and see only patients linked to their account. Patients manage access through **My doctors** (`/doctors`), using the doctor's email, and can stop sharing at any time. Public signup cannot create doctor accounts. Provision a doctor with `flask --app main create-doctor`. Doctor medication records are read-only; doctor notes still remain in the current tab only. Age and caregiver fields are omitted because they are not part of this record view.
+
+Run all Version B tests (app, ML and doctor portal) with `python -m pytest`.

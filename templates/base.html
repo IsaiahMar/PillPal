@@ -29,6 +29,7 @@
         <a class="desktop-only" href="{{ url_for('add_medication') }}">Add medication</a>
         <a class="desktop-only" href="{{ url_for('contacts') }}">Emergency contacts</a>
         <a class="desktop-only" href="{{ url_for('caregivers') }}">Caregivers</a>
+        <a class="desktop-only" href="{{ url_for('doctors') }}">My doctors</a>
       {% endif %}
       <form method="post" action="{{ url_for('logout') }}" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -68,6 +69,7 @@
       ('add_medication', '➕', 'Add'),
       ('contacts', '🚨', 'Contacts'),
       ('caregivers', '👪', 'Family'),
+      ('doctors', '🩺', 'Doctors'),
     ] %}
     {% for endpoint, icon, label in tabs %}
       <a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>

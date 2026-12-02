@@ -44,6 +44,9 @@ def seed():
     db.execute("INSERT INTO caregiver_links (patient_id, caregiver_id) VALUES (?, ?)",
                (patient_id, caregiver_id))
 
+    doctor_id = db.execute("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,'doctor')", ('Dr. Taylor Demo','doctor@example.com',pw)).lastrowid
+    db.execute('INSERT INTO doctor_links VALUES (?,?)', (patient_id,doctor_id))
+
     today = date.today()
     start = today - timedelta(days=HISTORY_DAYS)
     added_at = (start - timedelta(days=1)).isoformat() + " 12:00:00"

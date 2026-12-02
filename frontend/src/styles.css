@@ -1,0 +1,147 @@
+@import "tailwindcss";
+@import "@fontsource-variable/atkinson-hyperlegible-next";
+@import "@fontsource-variable/bricolage-grotesque/wdth.css";
+@import "lenis/dist/lenis.css";
+
+/* Numbers only (0-9) come from Public Sans: plain, classic digits instead of Atkinson's slashed zero.
+   Every other character still uses Atkinson Hyperlegible Next. */
+@font-face {
+  font-family: "PillPal Digits";
+  src: url("/fonts/digits.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0030-0039;
+}
+
+/* PillPal, clinical-clean design system.
+   One typeface (Atkinson Hyperlegible Next, designed for low-vision readers), one brand colour,
+   solid surfaces, hairline structure. Every text colour passes WCAG AA on white and on canvas. */
+@theme {
+  --font-sans: "PillPal Digits", "Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, sans-serif;
+  /* Display face: variable weight + width, so headlines can move. */
+  --font-display: "Bricolage Grotesque Variable", "Atkinson Hyperlegible Next Variable", ui-sans-serif, sans-serif;
+
+  --color-canvas: #f4f6f3;
+  --color-stage: #e9ede8;
+  --color-surface: #ffffff;
+  --color-line: #e1e5df;
+  --color-line-strong: #c9cfc7;
+  --color-ink: #0d1b1a;
+  --color-ink-2: #45524f;
+  --color-ink-3: #5f6b68;
+
+  /* The one dark place: the scroll story on the landing page. */
+  --color-night: #0a2321;
+  --color-night-2: #12322f;
+  --color-night-line: #23443f;
+  --color-mint: #9fe0d3;
+
+  --color-brand: #0f766e;
+  --color-brand-deep: #115e59;
+  --color-brand-soft: #e7f3f1;
+  --color-chart: #0d9488; /* validated by dataviz checks (chroma, lightness, contrast) */
+
+  --color-ok: #15803d;
+  --color-ok-soft: #ecfdf3;
+  --color-warn: #a35a00;
+  --color-warn-dot: #f59e0b;
+  --color-warn-soft: #fef6e7;
+  --color-bad: #b91c1c;
+  --color-bad-soft: #fef2f2;
+
+  --radius-panel: 18px;
+}
+
+@layer base {
+  html { font-size: 16px; -webkit-text-size-adjust: 100%; }
+  body { @apply bg-canvas font-sans text-ink antialiased; line-height: 1.55; min-height: 100dvh; }
+  h1, h2, h3 { @apply text-ink; letter-spacing: -0.015em; line-height: 1.2; font-weight: 650; }
+  h1, .display { font-family: var(--font-display); letter-spacing: -0.03em; font-weight: 700; }
+  :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; border-radius: 6px; }
+  ::selection { background: var(--color-brand-soft); }
+}
+
+@layer components {
+  .container-app { @apply mx-auto w-full max-w-6xl px-5 sm:px-8; }
+
+  .btn {
+    @apply inline-flex h-11 items-center justify-center gap-2 rounded-[10px] px-5 text-[0.9375rem] font-semibold whitespace-nowrap select-none;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 80ms ease;
+  }
+  .btn:active:not(:disabled) { transform: scale(0.98); }
+  .btn:disabled { @apply cursor-wait opacity-60; }
+  .btn-lg { @apply h-12 px-6 text-base; }
+  .btn-sm { @apply h-9 px-3.5 text-sm; }
+  .btn-primary { @apply bg-brand text-white hover:bg-brand-deep; box-shadow: inset 0 -2px 0 rgb(0 0 0 / 0.14); }
+  .btn-pill { @apply rounded-full; }
+  .btn-secondary { @apply border border-line-strong bg-surface text-ink hover:border-ink-3 hover:bg-canvas; }
+  .btn-danger { @apply bg-bad text-white hover:bg-[#991b1b]; }
+  .btn-ghost { @apply text-ink-2 hover:bg-stage hover:text-ink; }
+  .link { @apply font-semibold text-brand underline-offset-4 hover:underline; }
+
+  .panel { @apply rounded-[var(--radius-panel)] border border-line bg-surface; }
+  .panel-head { @apply flex items-center justify-between gap-4 border-b border-line px-5 py-4; }
+  .panel-title { @apply text-base font-semibold; }
+  .eyebrow { @apply text-sm text-ink-3; }
+
+  .field { @apply flex flex-col gap-1.5 text-sm font-semibold text-ink; }
+  .field input {
+    @apply h-11 w-full rounded-[10px] border border-line-strong bg-surface px-3.5 text-base font-normal text-ink;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  .field input::placeholder { @apply text-ink-3; }
+  .field input:hover { @apply border-ink-3; }
+  .field input:focus-visible { outline: none; border-color: var(--color-brand); box-shadow: 0 0 0 3px rgb(15 118 110 / 0.18); }
+  .hint { @apply text-xs font-normal text-ink-3; }
+
+  .notice { @apply rounded-[10px] border px-4 py-3 text-sm font-medium; }
+  .notice-error { @apply border-[#fecaca] bg-bad-soft text-bad; }
+  .notice-warn { @apply border-[#fde3b0] bg-warn-soft text-warn; }
+  .notice-info { @apply border-[#bfe1dc] bg-brand-soft text-brand-deep; }
+
+  .dot { @apply inline-block size-2 shrink-0 rounded-full; }
+}
+
+/* Labels pinned under each 3D blister */
+.blister-label {
+  display: flex; flex-direction: column; align-items: center; white-space: nowrap; line-height: 1.2;
+  padding: 0.25rem 0.6rem; border-radius: 8px; background: #fff; border: 1px solid var(--color-line);
+  font-family: var(--font-sans); font-size: 0.75rem; color: var(--color-ink-2);
+  box-shadow: 0 1px 2px rgb(17 24 39 / 0.06);
+}
+.blister-label strong { font-size: 0.8125rem; color: var(--color-ink); font-weight: 650; }
+.blister-label-due { border-color: #f6c56b; color: var(--color-warn); }
+.blister-label-missed { border-color: #f3a5a5; color: var(--color-bad); }
+.blister-label-taken { color: var(--color-ok); }
+
+/* Astro view transitions: a quiet cross-fade with a short rise. */
+@keyframes pp-fade-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes pp-fade-out { to { opacity: 0; } }
+::view-transition-old(main) { animation: 120ms ease-in both pp-fade-out; }
+::view-transition-new(main) { animation: 260ms cubic-bezier(0.22, 1, 0.36, 1) both pp-fade-in; }
+
+/* Story stage fades in from the text side so the 3D never shows a hard edge. */
+@media (min-width: 64rem) {
+  .story-stage { -webkit-mask-image: linear-gradient(to right, transparent, #000 22%); mask-image: linear-gradient(to right, transparent, #000 22%); }
+}
+
+/* Landing headline. Load: each line rises out of its own mask (the one page-load moment, in step
+   with the organizer's lids). Scroll: the letters condense and sink as the 3D box takes over. */
+.rise { overflow: hidden; padding-bottom: 0.06em; }
+.rise > span { display: inline-block; animation: pp-rise 1s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: var(--d, 0ms); }
+@keyframes pp-rise { from { transform: translateY(105%); } }
+
+.kinetic { font-family: var(--font-display); font-stretch: 100%; }
+@supports (animation-timeline: scroll()) {
+  .kinetic { animation: pp-condense linear both; animation-timeline: scroll(root); animation-range: 0 75vh; }
+  @keyframes pp-condense { to { font-stretch: 75%; letter-spacing: -0.06em; transform: translateY(14vh) scale(0.92); opacity: 0.15; } }
+
+  /* facts: a quiet hairline that draws in as each row reaches the reader */
+  .fact { animation: pp-fact linear both; animation-timeline: view(); animation-range: entry 10% cover 30%; }
+  @keyframes pp-fact { from { opacity: 0.25; } }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kinetic, .fact, .rise > span { animation: none !important; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
