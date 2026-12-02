@@ -41,7 +41,8 @@ def schedule_events(db, user_id, today):
     for m in meds:
         times = [r[0] for r in db.execute(
             "SELECT time_of_day FROM med_times WHERE medication_id = ?", (m["id"],))]
-        added = datetime.fromisoformat(m["created_at"]).date()
+        created = m["created_at"]  # text in SQLite, a datetime object in MySQL
+        added = (created if isinstance(created, datetime) else datetime.fromisoformat(created)).date()
         start = max(added + timedelta(days=1), today - timedelta(days=HISTORY_DAYS))
         taken = {(r[0], r[1]) for r in db.execute(
             "SELECT scheduled_date, scheduled_time FROM dose_logs WHERE medication_id = ? AND scheduled_date >= ?",
