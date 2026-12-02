@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Messages{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='messages.css') }}">
+<meta name="csrf-token" content="{{ csrf_token }}">
+<h1>Messages</h1><p>Questions for your care team. Messages are not monitored for emergencies.</p>
+<p id="message-status" role="status" aria-live="polite"></p>
+<div class="messaging">
+<section class="card"><h2>Conversations <span id="unread-total"></span></h2><button type="button" id="refresh-messages" class="btn">Refresh</button><div id="conversation-list"></div>
+{% if g.user.role == 'patient' %}
+<h2>New question</h2>
+{% if doctors %}<form id="new-conversation"><label for="message-doctor">Assigned doctor</label><select id="message-doctor" name="doctor_id" required>{% for d in doctors %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select><label for="message-medication">Topic</label><select id="message-medication" name="medication_id"><option value="">General question</option>{% for m in medications %}<option value="{{ m.id }}">{{ m.name }}</option>{% endfor %}</select><label for="message-subject">Subject</label><input id="message-subject" name="subject" required maxlength="120"><label for="new-message">Message</label><textarea id="new-message" name="body" required maxlength="4000" rows="4"></textarea><button class="btn btn-primary" type="submit">Send question</button></form>
+{% else %}<p>Assign a doctor in <a href="{{ url_for('doctors') }}">My doctors</a> before sending a question.</p>{% endif %}
+{% endif %}</section>
+<section class="card"><h2 id="conversation-title">Select a conversation</h2><p id="conversation-topic"></p><div id="message-thread" aria-label="Conversation messages"></div><form id="reply-form" hidden><label for="reply-body">Your reply</label><textarea id="reply-body" name="body" rows="4" required maxlength="4000"></textarea><button class="btn btn-primary" type="submit">Send reply</button></form></section>
+</div><script defer src="{{ url_for('static',filename='messages.js') }}"></script>
+{% endblock %}

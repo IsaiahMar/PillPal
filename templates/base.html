@@ -23,7 +23,7 @@
   <header class="site-header">
     <a class="logo" href="{{ url_for('index') }}">💊 PillPal</a>
     {% if g.user %}
-    <nav aria-label="Main">
+    <nav aria-label="Main">{% if g.user.role in ["patient", "doctor"] %}<a href="{{ url_for('messages_page') }}">Messages</a>{% endif %}
       <a class="desktop-only" href="{{ url_for('dashboard') }}">Today</a>
       {% if g.user.role == 'patient' %}
         <a class="desktop-only" href="{{ url_for('add_medication') }}">Add medication</a>
