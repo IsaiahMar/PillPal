@@ -24,3 +24,5 @@ dist/
 # trained models are rebuilt with: python -m ml.train
 ml/models/*.joblib
 sim.csv
+# raw FDA download (rebuild drugdata/drugs.csv with: python -m drugdata.build)
+ndctext.zip

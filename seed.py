@@ -1,22 +1,26 @@
 """Reset the database and fill it with made-up demo data.
 
-    python seed.py
+    python seed.py          # asks before erasing a MySQL database
+    python seed.py --yes    # no question
 
-Demo logins (password for both: password123)
+Works with whichever database the app uses (MySQL if DATABASE_URL is set, else SQLite).
+
+Demo logins (password for all: password123)
     patient:   pat@example.com
     caregiver: care@example.com
+    doctor:    doctor@example.com  (sign in at /doctor/login)
 
 Pat gets six weeks of simulated dose history with a built-in habit (often missing evening
 doses, especially on weekends) so the missed-dose prediction has something to learn from.
 """
 
-import sqlite3
+import sys
 from datetime import date, datetime, timedelta
 
 import numpy as np
 from werkzeug.security import generate_password_hash
 
-from main import app, init_db
+from main import connect_db, init_db, using_mysql
 from ml.simulate import simulate_patient
 
 PASSWORD = "password123"
@@ -31,8 +35,7 @@ PAT_TRAITS = {
 
 def seed():
     init_db()
-    db = sqlite3.connect(app.config["DATABASE"])
-    db.execute("PRAGMA foreign_keys = ON")
+    db = connect_db()
     pw = generate_password_hash(PASSWORD)
 
     patient_id = db.execute(
@@ -88,4 +91,8 @@ def seed():
 
 
 if __name__ == "__main__":
+    if using_mysql() and "--yes" not in sys.argv:
+        answer = input("This ERASES all PillPal data in the MySQL database and loads demo data. Continue? [y/N] ")
+        if answer.strip().lower() not in ("y", "yes"):
+            sys.exit("Cancelled. Nothing was changed.")
     seed()

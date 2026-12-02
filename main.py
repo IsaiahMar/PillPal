@@ -9,22 +9,33 @@ Run locally:
 import os
 import re
 import secrets
-import sqlite3
 from datetime import date, datetime, timedelta
 from functools import wraps
 
-from flask import (Flask, abort, flash, g, redirect, render_template, request,
-                   send_from_directory, session, url_for, jsonify)
+from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, request,
+                   send_from_directory, session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import db as database
+from db import IntegrityError
+from drugdata.lookup import search as search_drugs
 from ml.predict import predict_today
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
+try:  # load settings such as DATABASE_URL from a .env file (see .env.example)
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(BASE_DIR, ".env"))
+except ImportError:
+    pass
+
 app = Flask(__name__)
 app.config.update(
     SECRET_KEY=os.environ.get("PILLPAL_SECRET_KEY", "dev-only-change-me"),
+    # SQLite file, used when DATABASE_URL is not set.
     DATABASE=os.environ.get("PILLPAL_DB", os.path.join(BASE_DIR, "instance", "pillpal.db")),
+    # mysql://user:password@host:3306/dbname to use MySQL instead (set it in .env).
+    DATABASE_URL=os.environ.get("DATABASE_URL") or None,
 )
 
 # A dose counts as "missed" this many minutes after its scheduled time.
@@ -37,11 +48,23 @@ TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 # ---------------------------------------------------------------- database
 
+def connect_db():
+    """A new connection to MySQL (if DATABASE_URL is set) or the SQLite file."""
+    return database.connect(app.config["DATABASE"], app.config.get("DATABASE_URL"))
+
+
+def using_mysql():
+    return database.is_mysql(app.config.get("DATABASE_URL"))
+
+
+def database_exists():
+    """For SQLite: has the file been created yet? (A MySQL database is created by setup_mysql.py.)"""
+    return using_mysql() or os.path.exists(app.config["DATABASE"])
+
+
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(app.config["DATABASE"])
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys = ON")
+        g.db = connect_db()
     return g.db
 
 
@@ -53,9 +76,9 @@ def close_db(_exc):
 
 
 def init_db():
-    os.makedirs(os.path.dirname(app.config["DATABASE"]), exist_ok=True)
-    db = sqlite3.connect(app.config["DATABASE"])
-    with open(os.path.join(BASE_DIR, "schema.sql"), encoding="utf-8") as f:
+    """Erase all data and create fresh tables (schema.sql or schema_mysql.sql)."""
+    db = connect_db()
+    with open(database.schema_path(app.config.get("DATABASE_URL")), encoding="utf-8") as f:
         db.executescript(f.read())
     db.close()
 
@@ -276,7 +299,7 @@ def register():
                     (name, email, generate_password_hash(password), role),
                 )
                 db.commit()
-            except sqlite3.IntegrityError:
+            except IntegrityError:
                 error = "An account with that email already exists."
             else:
                 session.clear()
@@ -345,6 +368,13 @@ def view_patient(patient_id):
 
 
 # --- medications
+
+@app.get("/api/drugs")
+@login_required(role="patient")
+def drug_suggestions():
+    """Medication name suggestions from the FDA NDC Directory, for the add-medication form."""
+    return jsonify(search_drugs(request.args.get("q", "")[:60]))
+
 
 @app.route("/medications/new", methods=["GET", "POST"])
 @login_required(role="patient")
@@ -438,10 +468,11 @@ def take_dose():
             "INSERT INTO dose_logs (medication_id, scheduled_date, scheduled_time, taken_at) VALUES (?, ?, ?, ?)",
             (med["id"], today, time_of_day, datetime.now().isoformat(timespec="seconds")),
         )
-        db.execute("UPDATE medications SET pills_remaining = MAX(pills_remaining - pills_per_dose, 0) WHERE id = ?",
+        db.execute("UPDATE medications SET pills_remaining = CASE WHEN pills_remaining > pills_per_dose "
+                   "THEN pills_remaining - pills_per_dose ELSE 0 END WHERE id = ?",
                    (med["id"],))
         db.commit()
-    except sqlite3.IntegrityError:  # double-click race: the other request already logged it
+    except IntegrityError:  # double-click race: the other request already logged it
         flash(f"Careful! That {med['name']} dose was already marked as taken.", "warning")
     else:
         flash(f"Got it: {med['name']} ({time12(time_of_day)}) marked as taken.", "success")
@@ -762,7 +793,7 @@ def create_doctor():
     try:
         get_db().execute("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,'doctor')", (name,email,generate_password_hash(password)))
         get_db().commit()
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         raise click.ClickException('An account already uses that email.')
     click.echo('Doctor account created.')
 
@@ -782,8 +813,9 @@ def lan_ip():
 
 if __name__ == "__main__":
     import sys
-    if not os.path.exists(app.config["DATABASE"]):
+    if not database_exists():
         init_db()
+    print(f"  Database: {'MySQL' if using_mysql() else 'SQLite file ' + app.config['DATABASE']}")
     if "--phone" in sys.argv:
         # Reachable from other devices on your Wi-Fi. The interactive debugger is turned
         # off because it would let anyone on the network run code on this computer.

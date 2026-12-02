@@ -184,3 +184,22 @@ progress { width: 100%; height: 1.2rem; accent-color: var(--success); }
   background: var(--warning-bg); border: 2px solid var(--warning-border); font-weight: 600;
 }
 .risk-badge { font-weight: 700; color: #6b4700; }
+
+/* --- medication name suggestions (FDA drug list) */
+.suggestions { display: grid; gap: .4rem; margin-top: .4rem; }
+.suggest-heading { margin: .2rem 0; font-weight: 700; }
+.suggestion {
+  display: flex; flex-direction: column; align-items: flex-start; gap: .1rem; width: 100%;
+  min-height: 56px; padding: .6rem .9rem; text-align: left; font: inherit; cursor: pointer;
+  background: #fff; color: var(--text); border: 2px solid var(--primary); border-radius: 10px;
+}
+.suggestion strong { font-size: 1.1rem; color: var(--primary); }
+.suggestion span { font-size: .9rem; color: var(--muted); }
+.suggestion:hover, .suggestion:focus-visible { background: #e7f0fb; }
+.chip-row .hint { margin: .5rem 0 .3rem; }
+.chips { display: flex; flex-wrap: wrap; gap: .5rem; }
+.chip {
+  min-height: 48px; padding: .4rem .9rem; font: inherit; font-weight: 700; cursor: pointer;
+  background: #fff; color: var(--primary); border: 2px solid var(--primary); border-radius: 999px;
+}
+.chip[aria-pressed="true"] { background: var(--primary); color: #fff; }
