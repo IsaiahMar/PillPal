@@ -668,8 +668,8 @@ def save_doctor_note(patient_id):
     body = request.form.get('body','').strip()
     if not 1 <= len(body) <= 2000:
         return jsonify(error='Enter a note of 1–2000 characters.'), 400
-    get_db().execute('INSERT INTO doctor_notes(patient_id,doctor_id,body) VALUES(?,?,?)',
-                     (patient_id,g.user['id'],body))
+    get_db().execute('INSERT INTO doctor_notes(patient_id,doctor_id,body,created_at) VALUES(?,?,?,?)',
+                     (patient_id,g.user['id'],body,datetime.now().astimezone().isoformat(timespec='seconds')))
     get_db().commit()
     return jsonify(saved=True), 201
 
@@ -685,8 +685,9 @@ def save_doctor_review(patient_id):
         except ValueError:
             return jsonify(error='Choose today or a future follow-up date.'), 400
     reviewed_at = datetime.now().astimezone().isoformat(timespec='seconds')
-    get_db().execute("""INSERT INTO doctor_reviews VALUES(?,?,?,?)
-        ON CONFLICT(patient_id,doctor_id) DO UPDATE SET reviewed_at=excluded.reviewed_at,follow_up=excluded.follow_up""",
+    review_sql = ("INSERT INTO doctor_reviews VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE reviewed_at=VALUES(reviewed_at),follow_up=VALUES(follow_up)"
+                  if using_mysql() else "INSERT INTO doctor_reviews VALUES(?,?,?,?) ON CONFLICT(patient_id,doctor_id) DO UPDATE SET reviewed_at=excluded.reviewed_at,follow_up=excluded.follow_up")
+    get_db().execute(review_sql,
         (patient_id,g.user['id'],reviewed_at,follow_up or None))
     get_db().commit()
     return jsonify(saved=True)
@@ -747,9 +748,9 @@ def start_conversation():
         abort(403)
     if not 1 <= len(subject) <= 120 or not 1 <= len(body) <= 4000:
         return jsonify(error='Enter a subject (1–120 characters) and message (1–4000 characters).'),400
-    cid=db.execute('INSERT INTO conversations(patient_id,doctor_id,medication_id,subject) VALUES(?,?,?,?)',
-        (g.user['id'],doctor_id,medication_id,subject)).lastrowid
-    db.execute('INSERT INTO messages(conversation_id,sender_id,body) VALUES(?,?,?)',(cid,g.user['id'],body))
+    cid=db.execute('INSERT INTO conversations(patient_id,doctor_id,medication_id,subject,created_at) VALUES(?,?,?,?,?)',
+        (g.user['id'],doctor_id,medication_id,subject,datetime.now().astimezone().isoformat(timespec='seconds'))).lastrowid
+    db.execute('INSERT INTO messages(conversation_id,sender_id,body,created_at) VALUES(?,?,?,?)',(cid,g.user['id'],body,datetime.now().astimezone().isoformat(timespec='seconds')))
     db.commit()
     return jsonify(id=cid),201
 
@@ -767,7 +768,7 @@ def read_conversation(conversation_id):
     conversation_access(conversation_id)
     try: through_id=int(request.form.get('through_id','0'))
     except ValueError: abort(400)
-    get_db().execute("UPDATE messages SET read_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE conversation_id=? AND sender_id!=? AND id<=? AND read_at IS NULL",(conversation_id,g.user['id'],through_id))
+    get_db().execute("UPDATE messages SET read_at=? WHERE conversation_id=? AND sender_id!=? AND id<=? AND read_at IS NULL",(datetime.now().astimezone().isoformat(timespec='seconds'),conversation_id,g.user['id'],through_id))
     get_db().commit()
     return jsonify(ok=True)
 
@@ -778,7 +779,7 @@ def reply_conversation(conversation_id):
     body=request.form.get('body','').strip()
     if not 1 <= len(body) <= 4000:
         return jsonify(error='Enter a message of 1–4000 characters.'),400
-    get_db().execute('INSERT INTO messages(conversation_id,sender_id,body) VALUES(?,?,?)',(conversation_id,g.user['id'],body))
+    get_db().execute('INSERT INTO messages(conversation_id,sender_id,body,created_at) VALUES(?,?,?,?)',(conversation_id,g.user['id'],body,datetime.now().astimezone().isoformat(timespec='seconds')))
     get_db().commit()
     return jsonify(ok=True),201
 
