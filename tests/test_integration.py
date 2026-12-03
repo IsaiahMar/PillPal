@@ -8,12 +8,15 @@ from seed import seed
 class PortalIntegrationTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
+        self.previous_url = app.config.get('DATABASE_URL')
+        app.config['DATABASE_URL'] = None
         self.previous = app.config['DATABASE']
         app.config['DATABASE'] = os.path.join(self.directory.name, 'test.db')
         seed()
         self.client = app.test_client()
 
     def tearDown(self):
+        app.config['DATABASE_URL'] = self.previous_url
         app.config['DATABASE'] = self.previous
         self.directory.cleanup()
 

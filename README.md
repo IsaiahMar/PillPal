@@ -162,6 +162,31 @@ Demo logins (password `password123`):
 
 To start with an empty database instead, run `flask --app main init-db`.
 
+### Database: SQLite or MySQL
+
+PillPal runs on either database, with the same code:
+
+- **SQLite (default):** nothing to install. Data lives in `instance/pillpal.db`.
+- **MySQL 8:** set it up once with
+
+  ```bash
+  python setup_mysql.py
+  ```
+
+  It asks for your MySQL root password (typed in your terminal, never saved), creates a
+  `pillpal` database plus a `pillpal` MySQL login just for the app, saves the connection in
+  `.env` as `DATABASE_URL`, and creates the tables (`schema_mysql.sql`) with demo data.
+  After that, `python main.py` uses MySQL and prints `Database: MySQL` when it starts.
+  You can browse the tables in MySQL Workbench under the `pillpal` schema.
+
+To switch back to SQLite, delete or comment out `DATABASE_URL` in `.env`. See `.env.example`
+for the format. How it works: `db.py` turns the app's SQL into MySQL syntax where the two
+differ (`?` → `%s`, `INSERT OR IGNORE` → `INSERT IGNORE`), and rows behave the same on both.
+
+`python -m pytest` always uses a temporary SQLite file, never your MySQL data, because tests
+erase their database. `migrate_doctors.py` is SQLite-only. MySQL databases created by
+`setup_mysql.py` already include the doctor tables.
+
 ### Machine learning: missed-dose risk prediction
 
 PillPal predicts which of today's doses a patient is likely to **miss**, before it happens.
@@ -227,6 +252,18 @@ adherence, and whether it was missed yesterday. The full numbers are in
 - Explain each warning ("You missed 3 of the last 4 Saturday evening doses").
 - Use risk to send an extra reminder for high-risk doses (connects to feature #7).
 
+### Medication data: FDA NDC Directory
+
+The add-medication form suggests **real medication names** as you type, and then shows the
+strengths that medication comes in as one-tap buttons. Typos are caught too ("lisinoprl" →
+*Did you mean Lisinopril?*). The data is the FDA's National Drug Code Directory (public
+domain), reduced from about 117,000 product listings to about 11,000 generic and brand
+names in `drugdata/drugs.csv`. See [drugdata/README.md](drugdata/README.md) for how it was
+built and its limits. Refresh it with `python -m drugdata.build`.
+
+The typo-tolerant matching (`drugdata.lookup.closest`) is also what label scanning (#4)
+can use to correct names the text recognition misreads.
+
 ### Mobile app
 
 PillPal is a **Progressive Web App (PWA)**: the same website can be installed on a phone's
@@ -270,7 +307,11 @@ ml/features.py       Feature engineering, shared by training and the app
 ml/train.py          Trains and evaluates models, saves the best one
 ml/predict.py        Scores today's doses inside the app
 ml/models/           Saved model (.joblib, not committed) and metrics.json
-tests/               pytest tests for the app and the ML pipeline
+db.py                Database connection: MySQL (DATABASE_URL in .env) or SQLite
+schema_mysql.sql     MySQL version of schema.sql
+setup_mysql.py       One-time MySQL setup (database, app login, .env, tables)
+drugdata/            FDA medication list (drugs.csv), its build script and search code
+tests/               pytest tests for the app, the ML pipeline and the drug list
 templates/           HTML pages (Jinja templates)
 static/style.css     Large-text, high-contrast styles
 instance/pillpal.db  Database file (created automatically, not committed)
@@ -282,7 +323,7 @@ instance/pillpal.db  Database file (created automatically, not committed)
 |---|---------|--------|
 | 1 | Patient and caregiver accounts; patient grants caregiver access | ✅ Done |
 | 2 | Daily dashboard: taken / due / missed | ✅ Done |
-| 3 | Guided add-medication form (name, dose, times) | ✅ Done |
+| 3 | Guided add-medication form (name, dose, times) | ✅ Done, with FDA name suggestions and strength buttons |
 | 4 | Prescription label photo → OCR fills form | ⬜ Weeks 10–12 |
 | 5 | One-click "I took it" with already-taken warning | ✅ Done (plus Undo) |
 | 6 | Pill count per medication | ✅ Done (decrements on each dose) |

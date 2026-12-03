@@ -5,6 +5,15 @@ import os
 
 
 def migrate():
+    from main import using_mysql, connect_db
+    from pathlib import Path
+    if using_mysql():
+        db = connect_db()
+        try:
+            db.executescript(Path(__file__).with_name('doctor_workflow_mysql.sql').read_text())
+        finally:
+            db.close()
+        return
     path = app.config['DATABASE']
     if not os.path.exists(path):
         init_db()

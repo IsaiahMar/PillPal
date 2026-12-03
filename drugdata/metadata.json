@@ -1,0 +1,10 @@
+{
+  "source": "U.S. FDA National Drug Code Directory (product.txt)",
+  "source_url": "https://www.accessdata.fda.gov/cder/ndctext.zip",
+  "license": "Public domain (U.S. government work)",
+  "built_at": "2026-12-01T21:36:19",
+  "raw_products": 117097,
+  "rows": 11263,
+  "generic_names": 3455,
+  "brand_names": 7808
+}

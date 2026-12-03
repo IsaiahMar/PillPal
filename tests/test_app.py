@@ -7,13 +7,7 @@ import pytest
 import main
 import seed
 
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setitem(main.app.config, "DATABASE", str(tmp_path / "test.db"))
-    main.app.config["TESTING"] = True
-    seed.seed()
-    return main.app.test_client()
+# The `client` fixture (fresh seeded database per test) lives in tests/conftest.py.
 
 
 def csrf(html):
