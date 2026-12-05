@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from ..models import DoseEvent, Medication, Profile
+from ..schemas import AdherenceDay
 from ..timeutil import friendly_time
 
 
@@ -144,3 +145,38 @@ def days_left(med: Medication) -> int | None:
     if per_day <= 0:
         return None
     return int(med.pills_remaining // per_day)
+
+
+def adherence_days(db: Session, patient: Profile, now: datetime, days: int) -> list[AdherenceDay]:
+    """Per-day taken vs. scheduled for the last `days` days (oldest first), in the patient's timezone.
+
+    Only doses whose time has passed count as scheduled, so today isn't penalised for evening doses.
+    Days PillPal has no record for come back as scheduled=0.
+    """
+    tz = ZoneInfo(patient.timezone)
+    today = now.astimezone(tz).date()
+    first = today - timedelta(days=days - 1)
+    start = datetime.combine(first, time.min, tzinfo=tz).astimezone(timezone.utc)
+    events = db.scalars(
+        select(DoseEvent)
+        .join(Medication)
+        .where(
+            Medication.patient_id == patient.id,
+            DoseEvent.scheduled_for >= start,
+            DoseEvent.scheduled_for <= now,
+        )
+    ).all()
+    # Doses taken early (before their time) still count for their day.
+    early = db.scalars(
+        select(DoseEvent)
+        .join(Medication)
+        .where(Medication.patient_id == patient.id, DoseEvent.scheduled_for > now, DoseEvent.status == "taken")
+    ).all()
+    buckets = {first + timedelta(days=i): [0, 0] for i in range(days)}
+    for e in [*events, *early]:
+        d = e.scheduled_for.astimezone(tz).date()
+        if d in buckets:
+            buckets[d][1] += 1
+            if e.status == "taken":
+                buckets[d][0] += 1
+    return [AdherenceDay(date=d, taken=t, scheduled=s) for d, (t, s) in buckets.items()]

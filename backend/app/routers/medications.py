@@ -7,8 +7,9 @@ from sqlalchemy.orm import Session, selectinload
 from ..db import get_db
 from ..deps import get_now, get_patient
 from ..models import DoseEvent, Medication, Profile, ScheduleTime
-from ..schemas import MedicationIn, MedicationOut
+from ..schemas import LabelIn, LabelOut, MedicationIn, MedicationOut
 from ..services.doses import days_left
+from ..services.label import parse_label
 
 router = APIRouter(prefix="/api/medications", tags=["medications"])
 
@@ -68,6 +69,13 @@ def create_med(
     db.add(med)
     db.commit()
     return to_out(med)
+
+
+@router.post("/parse-label", response_model=LabelOut)
+def read_label(body: LabelIn, patient: Profile = Depends(get_patient)):
+    """Turn the text scanned off a prescription label into a draft for the add-medicine form.
+    Nothing is saved: the patient reviews the draft and submits the form as usual."""
+    return parse_label(body.text)
 
 
 @router.get("/{med_id}", response_model=MedicationOut)

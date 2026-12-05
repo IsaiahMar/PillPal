@@ -16,6 +16,36 @@ class Settings(BaseSettings):
     # Tokens are signed with SUPABASE_JWT_SECRET. Never enable on a real deployment.
     dev_login: bool = False
 
+    # Where the frontend lives; used for links in emails (caregiver invitations).
+    frontend_url: str = "http://localhost:5173"
+
+    # --- Reminders -----------------------------------------------------------------
+    # The background job that sends reminders and missed-dose emails.
+    reminders_enabled: bool = True
+    reminder_interval_seconds: int = 30
+    invite_valid_days: int = 7
+
+    # Phone calls (Twilio Voice). Leave blank to run in "simulated" mode: calls are
+    # recorded in the notifications table and shown in the app, but no phone rings.
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_from_number: str = ""  # your Twilio number, e.g. +15551234567
+
+    # Email (any SMTP server). Leave SMTP_HOST blank for simulated mode.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    email_from: str = "PillPal <no-reply@pillpal.local>"
+
+    @property
+    def calls_configured(self) -> bool:
+        return bool(self.twilio_account_sid and self.twilio_auth_token and self.twilio_from_number)
+
+    @property
+    def email_configured(self) -> bool:
+        return bool(self.smtp_host)
+
 
 @lru_cache
 def get_settings() -> Settings:

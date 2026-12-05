@@ -28,3 +28,15 @@ def get_patient(profile: Profile = Depends(get_profile)) -> Profile:
     if profile.role != "patient":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only patients can manage medications.")
     return profile
+
+
+def get_doctor(profile: Profile = Depends(get_profile)) -> Profile:
+    if profile.role != "doctor":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only doctors can open the doctor portal.")
+    return profile
+
+
+def get_caregiver(profile: Profile = Depends(get_profile)) -> Profile:
+    if profile.role != "caregiver":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only caregivers can open the caregiver view.")
+    return profile

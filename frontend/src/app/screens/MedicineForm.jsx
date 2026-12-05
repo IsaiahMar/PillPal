@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { ChevronLeft, Plus, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ChevronLeft, Plus, ScanLine, X } from 'lucide-react'
 import { api } from '../../lib/api'
 import { capsuleFor } from '../../lib/colors'
 import { formatDays, formatTime, joinWords } from '../../lib/format'
@@ -52,6 +52,62 @@ function Preview({ form, colors }) {
   )
 }
 
+const FIELD_NAMES = { name: 'name', dose: 'strength', instructions: 'instructions', pills_remaining: 'pill count', pills_per_dose: 'pills each time', times: 'times' }
+
+// Reads a photo of a prescription label and pre-fills the form. The photo is read on this device
+// (it is never uploaded); only the text that was found is sent to PillPal to be sorted into fields.
+function LabelScan({ onDraft }) {
+  const input = useRef(null)
+  const [state, setState] = useState({ step: 'idle' })
+
+  async function scan(file) {
+    if (!file) return
+    setState({ step: 'reading', progress: 0 })
+    try {
+      const { createWorker } = await import('tesseract.js')
+      const worker = await createWorker('eng', 1, {
+        logger: (m) => m.status === 'recognizing text' && setState({ step: 'reading', progress: m.progress }),
+      })
+      const { data } = await worker.recognize(file)
+      await worker.terminate()
+      const draft = await api('/api/medications/parse-label', { method: 'POST', body: { text: data.text.slice(0, 6000) } })
+      if (draft.found.length === 0) return setState({ step: 'nothing' })
+      onDraft(draft)
+      setState({ step: 'done', found: draft.found })
+    } catch (err) {
+      setState({ step: 'error', message: err?.status ? err.message : 'We couldn’t read that photo. Check your connection and try again, or type the details in.' })
+    } finally {
+      if (input.current) input.current.value = ''
+    }
+  }
+
+  const reading = state.step === 'reading'
+  return (
+    <section className="panel mb-6 flex flex-col gap-3 p-5" aria-labelledby="scan-title">
+      <div className="flex flex-wrap items-center gap-4">
+        <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-soft text-brand-deep"><ScanLine size={18} /></span>
+        <div className="min-w-0 flex-1">
+          <h2 id="scan-title" className="panel-title">Have the bottle? Scan the label</h2>
+          <p className="text-sm text-ink-2">Take a clear photo of the pharmacy label and we’ll fill in what we can read.</p>
+        </div>
+        <input ref={input} type="file" accept="image/*" capture="environment" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(e) => scan(e.target.files?.[0])} />
+        <button type="button" className="btn btn-secondary" disabled={reading} onClick={() => input.current?.click()}>
+          {reading ? `Reading… ${Math.round((state.progress ?? 0) * 100)}%` : state.step === 'idle' ? 'Scan a label' : 'Scan another photo'}
+        </button>
+      </div>
+      <div aria-live="polite" className="empty:hidden">
+        {state.step === 'done' && (
+          <p className="notice notice-warn">
+            We filled in the {joinWords(state.found.map((f) => FIELD_NAMES[f]))}. Scanning makes mistakes: check every field against the bottle before you save.
+          </p>
+        )}
+        {state.step === 'nothing' && <p className="notice notice-warn">We couldn’t find medicine details in that photo. Try again with better light and the label flat, or type them in below.</p>}
+        {state.step === 'error' && <p className="notice notice-error">{state.message}</p>}
+      </div>
+    </section>
+  )
+}
+
 export default function MedicineForm() {
   const id = new URLSearchParams(window.location.search).get('id')
   const editing = Boolean(id)
@@ -92,6 +148,18 @@ export default function MedicineForm() {
     }
   }
 
+  // Only overwrite the fields the scan actually found.
+  const applyDraft = (draft) =>
+    setForm((f) => ({
+      ...f,
+      name: draft.name || f.name,
+      dose: draft.dose || f.dose,
+      instructions: draft.instructions || f.instructions,
+      pills_remaining: draft.pills_remaining ?? f.pills_remaining,
+      pills_per_dose: draft.pills_per_dose ?? f.pills_per_dose,
+      times: draft.times.length ? draft.times : f.times,
+    }))
+
   const chip = (on) =>
     `flex h-10 cursor-pointer items-center justify-center rounded-[10px] border px-3 text-sm font-semibold transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-brand ${
       on ? 'border-brand bg-brand text-white' : 'border-line-strong bg-surface text-ink hover:border-ink-3'
@@ -101,6 +169,8 @@ export default function MedicineForm() {
     <>
       <a href="/medicines" className="btn btn-sm btn-ghost -ml-3 mb-3"><ChevronLeft aria-hidden size={16} /> Medicines</a>
       <h1 className="mb-8 text-[1.75rem] sm:text-[2rem]">{editing ? `Edit ${form.name}` : 'Add a medicine'}</h1>
+
+      {!editing && <LabelScan onDraft={applyDraft} />}
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <form className="panel overflow-hidden" onSubmit={submit}>

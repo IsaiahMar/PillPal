@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime, time
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -105,3 +106,112 @@ class AdherenceDay(BaseModel):
     date: date
     taken: int
     scheduled: int  # doses whose time has already passed (or were taken early)
+
+
+class DoctorShareIn(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+
+
+class DoctorOut(BaseModel):
+    id: str
+    full_name: str
+    email: str
+    shared_at: datetime
+
+
+class PatientSummary(BaseModel):
+    id: str
+    full_name: str
+    email: str
+    counts: dict[str, int]  # today's taken / due / missed / upcoming
+    needs_review: bool  # at least one missed dose today
+    low_supply: int  # medicines with a week or less left
+    shared_at: datetime
+
+
+class PatientRecord(PatientSummary):
+    timezone: str
+    date: date
+    doses: list[DoseOut]
+    medications: list[MedicationOut]
+    adherence: list[AdherenceDay]
+
+
+# ---------------------------------------------------------------- reminders
+
+class ReminderSettingsIn(BaseModel):
+    phone: str = Field(default="", max_length=30)
+    call_enabled: bool = False
+    email_enabled: bool = False
+
+
+class NotificationOut(BaseModel):
+    id: int
+    kind: str  # due | missed | test | invite
+    channel: str  # call | email
+    recipient: str
+    status: str  # queued | sent | simulated | failed
+    detail: str
+    medication_name: str | None
+    created_at: datetime
+
+
+class ReminderSettingsOut(BaseModel):
+    phone: str
+    call_enabled: bool
+    email_enabled: bool
+    email: str
+    calls_live: bool  # False = simulated mode (no Twilio credentials on the server)
+    email_live: bool
+    recent: list[NotificationOut]
+
+
+# ---------------------------------------------------------------- caregivers
+
+class CaregiverInviteIn(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+
+    @field_validator("email")
+    @classmethod
+    def looks_like_email(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v):
+            raise ValueError("Enter a full email address, like name@example.com")
+        return v
+
+
+class CaregiverOut(BaseModel):
+    id: int
+    email: str
+    full_name: str | None  # once they've accepted
+    status: Literal["pending", "accepted", "expired"]
+    invited_at: datetime
+    expires_at: datetime
+    invite_url: str | None  # pending invitations only, so the patient can share it themselves
+    email_status: str | None = None  # set right after sending: sent | simulated | failed
+
+
+class InviteForMe(BaseModel):
+    id: int
+    patient_name: str
+    invited_at: datetime
+
+
+class InviteAcceptIn(BaseModel):
+    token: str = Field(min_length=10, max_length=64)
+
+
+# ---------------------------------------------------------------- label scan
+
+class LabelIn(BaseModel):
+    text: str = Field(max_length=6000)
+
+
+class LabelOut(BaseModel):
+    name: str
+    dose: str
+    instructions: str
+    pills_remaining: int | None
+    pills_per_dose: int | None
+    times: list[str]
+    found: list[str]

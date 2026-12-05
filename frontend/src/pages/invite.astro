@@ -1,0 +1,17 @@
+---
+import Base from '../layouts/Base.astro'
+---
+
+<Base title="Caregiver invitation">
+  <main id="main" class="container-app py-24">
+    <p class="text-ink-3" role="status">Opening your invitation…</p>
+    <noscript><p class="notice notice-error mt-4">PillPal needs JavaScript turned on to open this invitation.</p></noscript>
+  </main>
+  <!-- Remember the invitation, then send the person through the normal sign-in. The caregiver
+       home page accepts it once they're signed in (see CaregiverHome.jsx). -->
+  <script is:inline>
+    const token = new URLSearchParams(location.search).get('token')
+    if (token) localStorage.setItem('pillpal-invite', token)
+    location.replace('/today')
+  </script>
+</Base>
