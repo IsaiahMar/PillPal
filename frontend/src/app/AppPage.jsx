@@ -6,16 +6,33 @@ import Today from './screens/Today'
 import Medicines from './screens/Medicines'
 import MedicineForm from './screens/MedicineForm'
 import Contacts from './screens/Contacts'
+import MyDoctors from './screens/MyDoctors'
+import DoctorPortal from './screens/DoctorPortal'
+import Reminders from './screens/Reminders'
+import Caregivers from './screens/Caregivers'
+import CaregiverHome from './screens/CaregiverHome'
 
-const SCREENS = { today: Today, medicines: Medicines, 'medicine-form': MedicineForm, contacts: Contacts }
+const SCREENS = {
+  today: Today,
+  medicines: Medicines,
+  'medicine-form': MedicineForm,
+  contacts: Contacts,
+  doctors: MyDoctors,
+  doctor: DoctorPortal,
+  reminders: Reminders,
+  caregivers: Caregivers,
+}
 
 function Gate({ screen }) {
   const { session, profile, error, retry } = useAuth()
 
   useEffect(() => {
-    if (session === null) redirect('/signin')
+    if (session === null) redirect(screen === 'doctor' ? '/doctor/signin' : '/signin')
     else if (session && profile === null) redirect('/welcome')
-  }, [session, profile])
+    // Doctors only have the portal; everyone else never sees it.
+    else if (profile?.role === 'doctor' && screen !== 'doctor') redirect('/doctor')
+    else if (profile && profile.role !== 'doctor' && screen === 'doctor') redirect('/today')
+  }, [session, profile, screen])
 
   if (error)
     return (
@@ -25,15 +42,13 @@ function Gate({ screen }) {
       </div>
     )
   if (!session || !profile) return <p className="container-app py-20 text-ink-3" role="status">Loading…</p>
+  if ((profile.role === 'doctor') !== (screen === 'doctor'))
+    return <p className="container-app py-20 text-ink-3" role="status">Loading…</p>
 
   if (profile.role === 'caregiver') {
     return (
       <AppShell>
-        <h1 className="text-[1.75rem]">Hello, {profile.full_name.split(' ')[0]}</h1>
-        <div className="panel mt-6 max-w-2xl p-6">
-          <h2 className="panel-title">Caregiver view is on its way</h2>
-          <p className="mt-2 text-ink-2">Once a patient invites you, their daily medicines and any missed doses will show up here.</p>
-        </div>
+        <CaregiverHome />
       </AppShell>
     )
   }

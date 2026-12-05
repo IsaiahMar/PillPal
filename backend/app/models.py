@@ -17,7 +17,7 @@ class Profile(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     email: Mapped[str] = mapped_column(String(255), default="")
     full_name: Mapped[str] = mapped_column(String(120))
-    role: Mapped[str] = mapped_column(String(16))  # "patient" | "caregiver"
+    role: Mapped[str] = mapped_column(String(16))  # "patient" | "caregiver" | "doctor"
     timezone: Mapped[str] = mapped_column(String(64), default="America/New_York")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
@@ -32,6 +32,18 @@ class CareLink(Base):
     patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
     caregiver_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | accepted
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class DoctorLink(Base):
+    """A patient shares their read-only records with a doctor. The patient can remove it any time."""
+
+    __tablename__ = "doctor_links"
+    __table_args__ = (UniqueConstraint("patient_id", "doctor_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
+    doctor_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
@@ -94,3 +106,48 @@ class EmergencyContact(Base):
     name: Mapped[str] = mapped_column(String(120))
     phone: Mapped[str] = mapped_column(String(30))
     relationship: Mapped[str] = mapped_column(String(60), default="")
+
+
+class ReminderSettings(Base):
+    """How a patient wants to be reminded. One row per patient, created on first save."""
+
+    __tablename__ = "reminder_settings"
+
+    patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), primary_key=True)
+    phone: Mapped[str] = mapped_column(String(20), default="")  # E.164, e.g. +14155550123
+    call_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    email_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class Notification(Base):
+    """Every call or email PillPal sends (or tries to). Doubles as the "already sent" record:
+    the unique constraint means one dose can only ever trigger one reminder per channel and person."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (UniqueConstraint("dose_event_id", "kind", "channel", "recipient"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
+    dose_event_id: Mapped[int | None] = mapped_column(ForeignKey("dose_events.id"), nullable=True, index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # due | missed | test | invite
+    channel: Mapped[str] = mapped_column(String(10))  # call | email
+    recipient: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(10), default="queued")  # queued | sent | simulated | failed
+    detail: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+
+class CareInvite(Base):
+    """A patient invites a caregiver by email. Accepting it creates the CareLink."""
+
+    __tablename__ = "care_invites"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
+    email: Mapped[str] = mapped_column(String(255), index=True)
+    token: Mapped[str] = mapped_column(String(64), unique=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | accepted
+    caregiver_id: Mapped[str | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)

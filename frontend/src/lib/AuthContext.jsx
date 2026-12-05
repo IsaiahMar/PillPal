@@ -8,6 +8,9 @@ const AuthContext = createContext(null)
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(undefined)
   const [profile, setProfile] = useState(undefined)
+  // Which user `profile` belongs to. Child effects run before ours, so right after sign-in the
+  // old value (null) would otherwise be visible for one render and look like "no profile".
+  const [profileUser, setProfileUser] = useState(undefined)
   const [error, setError] = useState(null)
 
   useEffect(() => {
@@ -19,13 +22,18 @@ export function AuthProvider({ children }) {
   const userId = session?.user?.id
   const loadProfile = useCallback(async () => {
     setError(null)
+    const { data } = await supabase.auth.getSession()
+    const uid = data.session?.user?.id
     try {
       const p = await api('/api/me')
       sessionStorage.setItem('pillpal-profile', JSON.stringify(p))
       setProfile(p)
+      setProfileUser(uid)
     } catch (e) {
-      if (e.status === 404) setProfile(null)
-      else setError(e.message)
+      if (e.status === 404) {
+        setProfile(null)
+        setProfileUser(uid)
+      } else setError(e.message)
     }
   }, [])
 
@@ -33,6 +41,7 @@ export function AuthProvider({ children }) {
     if (session === undefined) return
     if (!userId) {
       setProfile(null)
+      setProfileUser(null)
       return
     }
     try {
@@ -41,6 +50,7 @@ export function AuthProvider({ children }) {
     } catch {
       setProfile(undefined)
     }
+    setProfileUser(userId)
     loadProfile()
   }, [userId, session === undefined, loadProfile]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -51,10 +61,14 @@ export function AuthProvider({ children }) {
   const saveProfile = (p) => {
     sessionStorage.setItem('pillpal-profile', JSON.stringify(p))
     setProfile(p)
+    setProfileUser(p.id)
   }
 
+  // Still loading until the profile we hold is the signed-in user's (or there is no user).
+  const current = session === undefined ? undefined : (userId ?? null) === (profileUser ?? null) ? profile : undefined
+
   return (
-    <AuthContext.Provider value={{ session, profile, setProfile: saveProfile, error, retry: loadProfile, signOut }}>
+    <AuthContext.Provider value={{ session, profile: current, setProfile: saveProfile, error, retry: loadProfile, signOut }}>
       {children}
     </AuthContext.Provider>
   )

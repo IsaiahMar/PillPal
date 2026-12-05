@@ -10,7 +10,7 @@ This repo currently holds **two builds of PillPal**. They live in separate files
 |---|---|---|
 | Where | `backend/`, `frontend/` | `main.py`, `templates/`, `static/`, `schema.sql`, `seed.py` |
 | Run | see [Version A](#version-a-fastapi--astro) | `python seed.py && python main.py` → http://127.0.0.1:5000 |
-| Demo logins | rose@ / dana@example.com, password `pillpal123` | pat@ / care@example.com, password `password123` |
+| Demo logins | rose@ / dana@ / doctor@example.com, password `pillpal123` | pat@ / care@example.com, password `password123` |
 
 ---
 
@@ -33,6 +33,7 @@ Open <http://localhost:5173> and sign in with a demo account (password **pillpal
 |---|---|
 | rose@example.com | Patient (add medicines to see the 3D dashboard) |
 | dana@example.com | Caregiver |
+| doctor@example.com | Doctor, at **/doctor/signin** (Rose already shares her records with them) |
 
 Demo mode is for local use only. It's off unless `DEV_LOGIN=true` is set.
 
@@ -95,23 +96,66 @@ cd backend && uv run pytest
 ### Feature status (scope doc numbering)
 | # | Feature | Status |
 |---|---|---|
-| 1 | Patient & caregiver accounts | ✅ accounts · ⏳ caregiver invites (weeks 10–12) |
+| 1 | Patient & caregiver accounts | ✅ accounts · ✅ caregiver invites (email link, 7-day expiry) |
 | 2 | Daily dashboard | ✅ |
 | 3 | Guided add-medication form | ✅ |
-| 4 | Prescription label scan (OCR) | ⏳ weeks 10–12 |
+| 4 | Prescription label scan (OCR) | ✅ photo is read in the browser, then pre-fills the form for review |
 | 5 | One-click dose + double-dose warning | ✅ |
 | 6 | Pills-left count | ✅ |
-| 7 | Reminders (email / browser) | ⏳ weeks 7–9 |
-| 8 | Caregiver view + missed-dose email | ⏳ weeks 10–12 (`CareLink`, `caregiver_notified_at` already in schema) |
+| 7 | Reminders (phone call / email / browser) | ✅ |
+| 8 | Caregiver view + missed-dose email | ✅ |
 | 9 | Emergency contacts on every page | ✅ |
 | 10 | Large text, high contrast, big buttons | ✅ |
+
+### Reminders, caregivers and label scan
+
+**Database.** Everything is saved in a real database: by default the SQLite file `backend/pillpal.db`
+(created on first start, git-ignored), or Supabase Postgres when `DATABASE_URL` is set. New tables:
+`reminder_settings` (phone number and choices), `notifications` (every call/email sent, also used to
+make sure a dose is only announced once) and `care_invites`.
+
+**Reminders (`/reminders`).** A patient saves a phone number and switches on any of:
+- **Phone call**: at each dose time PillPal calls the number and a voice says which medicine to take
+  (doses at the same time share one call). "Call me now to test" rings straight away.
+- **Email** to the account's address.
+- **Browser notification** on that device, while PillPal is open in a tab.
+
+A background job inside the API server (`app/services/reminders.py`, every 30 s) sends them. Calls use
+[Twilio Voice](https://www.twilio.com/docs/voice); email uses any SMTP server. **Until you add
+credentials, both run in simulated mode**: nothing is really sent, but each call/email is recorded and
+shown under "Recent activity", so the whole flow can be demoed. To make phones really ring, put
+`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_FROM_NUMBER` in `backend/.env` (see
+`.env.example`) and restart. Twilio trial accounts can only call numbers verified in the Twilio console.
+
+**Caregivers (`/caregivers`).** A patient invites a caregiver by email. The caregiver opens the link
+(or signs in with that email and sees the invitation), accepts, and gets a read-only view of the
+patient's day, medicines and 7-day history. If a dose goes `MISSED_AFTER_MINUTES` (60) without being
+marked taken, each caregiver gets one email. The patient can remove a caregiver at any time.
+Try it in demo mode: as Rose invite `dana@example.com`, then sign in as Dana and accept.
+
+**Label scan (Add a medicine → "Scan a label").** The photo is read on the device with
+[tesseract.js](https://github.com/naptha/tesseract.js) (it is never uploaded; the first scan downloads
+the OCR engine from a CDN). The text goes to `POST /api/medications/parse-label`
+(`app/services/label.py`), which picks out the name, strength, directions, quantity and times to
+pre-fill the form. The person always reviews before saving.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET/PUT /api/reminders`, `POST /api/reminders/test-call` | Reminder settings and test call (patient) |
+| `GET/POST /api/caregivers`, `DELETE /api/caregivers/{id}` | Invite / remove caregivers (patient) |
+| `GET /api/care/invites`, `POST /api/care/invites/{id}/accept`, `POST /api/care/accept` | Accept an invitation (caregiver) |
+| `GET /api/care/patients`, `GET /api/care/patients/{id}` | Read-only patient record (caregiver) |
+| `POST /api/medications/parse-label` | OCR text → draft medicine |
+
+Not built yet: confirming a dose by pressing a key during the call, and verifying that a phone number
+belongs to the person who entered it (both need a public webhook URL for Twilio).
 
 ### Frontend structure (Astro)
 | Path | What it is |
 |---|---|
 | `src/pages/*.astro` | One file per URL: `/`, `/signin`, `/signup`, `/welcome`, `/today`, `/medicines`, `/medicines/new`, `/medicines/edit?id=`, `/contacts` |
 | `src/app/AppPage.jsx` | The React island every signed-in page mounts: auth check, then top navbar + the screen |
-| `src/app/screens/` | Today, Medicines, MedicineForm, Contacts |
+| `src/app/screens/` | Today, Medicines, MedicineForm, Contacts, Reminders, Caregivers, CaregiverHome, MyDoctors, DoctorPortal |
 | `src/three/` | 3D: blister pack (Today, front page) and capsule (sign-in). Lazy-loaded, hidden from screen readers |
 | `src/styles.css` | Design tokens (`@theme`) and the few shared classes: `btn`, `panel`, `field`, `notice` |
 
@@ -354,7 +398,14 @@ instance/pillpal.db  Database file (created automatically, not committed)
    simple patterns, and pre-fill the form so the user can check and fix it before saving.
 4. **ML:** see "Ideas to improve it" above.
 
-### Doctor portal
+### Doctor portal (Version A)
+
+- Doctors sign in at `/doctor/signin` (linked from the normal sign-in page) and land on `/doctor`: today's doses, medicines, pill supply and 7-day adherence for each patient who shared with them. Everything is read-only.
+- Patients share or stop sharing from **Doctors** (`/doctors`) in the top navbar, using the doctor's email.
+- Public signup can't create doctors. Have the doctor sign up and finish the welcome step, then run `cd backend && uv run python -m app.make_doctor doctor@clinic.example`.
+- API: `GET/POST /api/doctors`, `DELETE /api/doctors/{id}` (patient); `GET /api/doctor/patients`, `GET /api/doctor/patients/{id}` (doctor).
+
+### Doctor portal (Version B: Flask)
 
 Run `python migrate_doctors.py` once to upgrade an existing database without erasing records. It creates a backup before updating the user-role constraint. For a fresh sample database, `python seed.py` also creates `doctor@example.com` with password `password123`, assigned to Pat Demo (seeding erases existing data).
 

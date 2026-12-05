@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Check } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Check, Stethoscope } from 'lucide-react'
 import { AuthProvider, useAuth } from '../lib/AuthContext'
 import { supabase } from '../lib/supabase'
 import { DEV_LOGIN } from '../lib/config'
@@ -7,9 +7,13 @@ import { go, redirect } from '../lib/nav'
 
 const PERKS = ['Today’s medicines on one screen', 'Pill counts that update themselves', 'Help and emergency contacts on every page']
 
+const DEMOS = { patient: ['rose@example.com', 'dana@example.com'], doctor: ['doctor@example.com'] }
+
 function Form({ mode }) {
-  const { session } = useAuth()
+  const { session, profile, signOut } = useAuth()
   const signingUp = mode === 'signup'
+  const forDoctor = mode === 'doctor'
+  const submitted = useRef(false)
   const carried = history.state?.pillpal ?? {}
   const [email, setEmail] = useState(carried.email ?? '')
   const [password, setPassword] = useState(carried.password ?? '')
@@ -17,14 +21,24 @@ function Form({ mode }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState(carried.notice ?? '')
 
-  // Already signed in? Go straight to the app.
-  useEffect(() => { if (session) redirect('/today') }, [session])
+  // Signed in? Send each role to its own home. Wait for the profile so doctors skip the patient app.
+  useEffect(() => {
+    if (!session || profile === undefined) return
+    if (forDoctor && submitted.current && profile?.role !== 'doctor') {
+      setError('That account isn’t a doctor account. Patients and caregivers sign in on the main sign-in page.')
+      submitted.current = false
+      signOut()
+      return
+    }
+    redirect(profile?.role === 'doctor' ? '/doctor' : '/today')
+  }, [session, profile]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function submit(e) {
     e.preventDefault()
     setBusy(true)
     setError('')
     setNotice('')
+    submitted.current = true
     const { data, error } = signingUp
       ? await supabase.auth.signUp({ email, password })
       : await supabase.auth.signInWithPassword({ email, password })
@@ -55,16 +69,27 @@ function Form({ mode }) {
 
   return (
     <div className="w-full max-w-sm">
-      <h1 className="text-[1.75rem] sm:text-[2rem]">{signingUp ? 'Create your account' : 'Sign in to PillPal'}</h1>
+      {forDoctor && (
+        <p className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-brand-soft px-3 py-1 text-sm font-semibold text-brand-deep">
+          <Stethoscope aria-hidden size={15} /> Doctor portal
+        </p>
+      )}
+      <h1 className="text-[1.75rem] sm:text-[2rem]">
+        {signingUp ? 'Create your account' : forDoctor ? 'Doctor sign-in' : 'Sign in to PillPal'}
+      </h1>
       <p className="mt-2 text-ink-2">
-        {signingUp ? 'Takes about a minute. You can add medicines right after.' : 'See what to take today.'}
+        {signingUp
+          ? 'Takes about a minute. You can add medicines right after.'
+          : forDoctor
+            ? 'Review medicine records your patients have shared with you.'
+            : 'See what to take today.'}
       </p>
 
       {DEV_LOGIN && (
         <div className="mt-6 rounded-[10px] border border-dashed border-line-strong bg-surface p-4 text-sm">
           <p className="font-semibold">Demo accounts <span className="font-normal text-ink-3">(password pillpal123)</span></p>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-            {['rose@example.com', 'dana@example.com'].map((demo) => (
+            {DEMOS[forDoctor ? 'doctor' : 'patient'].map((demo) => (
               <button key={demo} type="button" className="link" onClick={() => useDemo(demo)}>Use {demo}</button>
             ))}
           </div>
@@ -85,10 +110,26 @@ function Form({ mode }) {
           {busy ? 'Please wait…' : signingUp ? 'Create account' : 'Sign in'}
         </button>
       </form>
-      <p className="mt-6 text-sm text-ink-2">
-        {signingUp ? 'Already have an account? ' : 'New to PillPal? '}
-        <a className="link" href={signingUp ? '/signin' : '/signup'}>{signingUp ? 'Sign in' : 'Create an account'}</a>
-      </p>
+      {forDoctor ? (
+        <p className="mt-6 text-sm text-ink-2">
+          Doctor accounts are set up by the PillPal team. Not a doctor?{' '}
+          <a className="link" href="/signin">Patient and caregiver sign-in</a>
+        </p>
+      ) : (
+        <>
+          <p className="mt-6 text-sm text-ink-2">
+            {signingUp ? 'Already have an account? ' : 'New to PillPal? '}
+            <a className="link" href={signingUp ? '/signin' : '/signup'}>{signingUp ? 'Sign in' : 'Create an account'}</a>
+          </p>
+          {!signingUp && (
+            <p className="mt-3 border-t border-line pt-4 text-sm text-ink-2">
+              <a className="link inline-flex items-center gap-1.5" href="/doctor/signin">
+                <Stethoscope aria-hidden size={15} /> Doctor sign-in
+              </a>
+            </p>
+          )}
+        </>
+      )}
       {signingUp && (
         <ul className="mt-8 flex flex-col gap-2 border-t border-line pt-6 text-sm text-ink-2">
           {PERKS.map((p) => (
