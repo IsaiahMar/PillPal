@@ -117,6 +117,9 @@ make sure a dose is only announced once) and `care_invites`.
 **Reminders (`/reminders`).** A patient saves a phone number and switches on any of:
 - **Phone call**: at each dose time PillPal calls the number and a voice says which medicine to take
   (doses at the same time share one call). "Call me now to test" rings straight away.
+  The number must be **verified** first: PillPal calls it and reads out a 6-digit code to type in
+  (in simulated mode the code is shown on screen instead). Only `CALL_COUNTRY_CODES` (default `+1`,
+  no premium-rate numbers) can be called, at most `MAX_CALLS_PER_DAY` (30) per patient.
 - **Email** to the account's address.
 - **Browser notification** on that device, while PillPal is open in a tab.
 
@@ -127,11 +130,13 @@ shown under "Recent activity", so the whole flow can be demoed. To make phones r
 `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_FROM_NUMBER` in `backend/.env` (see
 `.env.example`) and restart. Twilio trial accounts can only call numbers verified in the Twilio console.
 
-**Caregivers (`/caregivers`).** A patient invites a caregiver by email. The caregiver opens the link
-(or signs in with that email and sees the invitation), accepts, and gets a read-only view of the
+**Caregivers (`/caregivers`).** A patient invites a caregiver by email (at most 10 invitation emails
+a day). The caregiver opens the private link and gets a read-only view of the
 patient's day, medicines and 7-day history. If a dose goes `MISSED_AFTER_MINUTES` (60) without being
 marked taken, each caregiver gets one email. The patient can remove a caregiver at any time.
-Try it in demo mode: as Rose invite `dana@example.com`, then sign in as Dana and accept.
+Access is granted only through the link, never just because an account uses the invited email
+(sign-up emails can be unconfirmed). The one exception is the built-in demo accounts: as Rose invite
+`dana@example.com`, then sign in as Dana and accept on her home page.
 
 **Label scan (Add a medicine → "Scan a label").** The photo is read on the device with
 [tesseract.js](https://github.com/naptha/tesseract.js) (it is never uploaded; the first scan downloads
@@ -142,13 +147,13 @@ pre-fill the form. The person always reviews before saving.
 | Endpoint | Purpose |
 |---|---|
 | `GET/PUT /api/reminders`, `POST /api/reminders/test-call` | Reminder settings and test call (patient) |
+| `POST /api/reminders/verify`, `POST /api/reminders/verify/confirm` | Prove the phone number is yours |
 | `GET/POST /api/caregivers`, `DELETE /api/caregivers/{id}` | Invite / remove caregivers (patient) |
 | `GET /api/care/invites`, `POST /api/care/invites/{id}/accept`, `POST /api/care/accept` | Accept an invitation (caregiver) |
 | `GET /api/care/patients`, `GET /api/care/patients/{id}` | Read-only patient record (caregiver) |
 | `POST /api/medications/parse-label` | OCR text → draft medicine |
 
-Not built yet: confirming a dose by pressing a key during the call, and verifying that a phone number
-belongs to the person who entered it (both need a public webhook URL for Twilio).
+Not built yet: confirming a dose by pressing a key during the call (needs a public webhook URL for Twilio).
 
 ### Frontend structure (Astro)
 | Path | What it is |

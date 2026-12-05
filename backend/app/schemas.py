@@ -158,12 +158,23 @@ class NotificationOut(BaseModel):
 
 class ReminderSettingsOut(BaseModel):
     phone: str
+    phone_verified: bool  # reminder calls only start once the number is verified
     call_enabled: bool
     email_enabled: bool
     email: str
     calls_live: bool  # False = simulated mode (no Twilio credentials on the server)
     email_live: bool
     recent: list[NotificationOut]
+
+
+class VerifyStartOut(BaseModel):
+    status: str  # sent | simulated | failed
+    detail: str
+    demo_code: str | None  # only in simulated mode, where no phone can ring
+
+
+class VerifyConfirmIn(BaseModel):
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
 # ---------------------------------------------------------------- caregivers

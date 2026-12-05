@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Bell, Mail, PhoneCall } from 'lucide-react'
+import { Bell, Mail, PhoneCall, ShieldCheck } from 'lucide-react'
 import { api } from '../../lib/api'
 import * as browser from '../../lib/browserReminders'
 import Switch from '../Switch'
 
-const KIND = { due: 'Dose reminder', missed: 'Missed-dose alert', test: 'Test call', invite: 'Caregiver invitation' }
+const KIND = { due: 'Dose reminder', missed: 'Missed-dose alert', test: 'Test call', invite: 'Caregiver invitation', verify: 'Verification call' }
 const STATUS = {
   sent: { text: 'Sent', dot: 'bg-ok', cls: 'text-ok' },
   simulated: { text: 'Demo only', dot: 'bg-warn-dot', cls: 'text-warn' },
@@ -38,6 +38,10 @@ export default function Reminders() {
   const [calling, setCalling] = useState(false)
   const [browserOn, setBrowserOn] = useState(browser.enabled())
   const [browserNote, setBrowserNote] = useState('')
+  // Phone verification: null = not started, otherwise { demoCode } while waiting for the code.
+  const [verify, setVerify] = useState(null)
+  const [code, setCode] = useState('')
+  const [verifying, setVerifying] = useState(false)
 
   const apply = (d) => {
     setData(d)
@@ -55,7 +59,8 @@ export default function Reminders() {
     try {
       const d = await api('/api/reminders', { method: 'PUT', body: form })
       apply(d)
-      setSaved(d.call_enabled ? `Saved. We’ll call ${d.phone} when a dose is due.` : 'Saved.')
+      setVerify(null)
+      setSaved(d.call_enabled && d.phone_verified ? `Saved. We’ll call ${d.phone} when a dose is due.` : d.call_enabled ? 'Saved. One more step: verify your number below.' : 'Saved.')
     } catch (err) {
       setError(err.message)
     } finally {
@@ -77,6 +82,40 @@ export default function Reminders() {
       setError(err.message)
     } finally {
       setCalling(false)
+    }
+  }
+
+  async function startVerify() {
+    setVerifying(true)
+    setError('')
+    setSaved('')
+    try {
+      const r = await api('/api/reminders/verify', { method: 'POST' })
+      if (r.status === 'failed') setError(r.detail || 'The call didn’t go through.')
+      else {
+        setCode('')
+        setVerify({ demoCode: r.demo_code })
+      }
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setVerifying(false)
+    }
+  }
+
+  async function confirmVerify(e) {
+    e.preventDefault()
+    setVerifying(true)
+    setError('')
+    try {
+      apply(await api('/api/reminders/verify/confirm', { method: 'POST', body: { code } }))
+      setVerify(null)
+      setSaved('Your number is verified. Reminder calls will go to it.')
+    } catch (err) {
+      setError(err.message)
+      if (err.status === 410 || err.status === 409) setVerify(null)
+    } finally {
+      setVerifying(false)
     }
   }
 
@@ -125,14 +164,46 @@ export default function Reminders() {
                   type="tel" inputMode="tel" autoComplete="tel" maxLength={30} placeholder="(415) 555-0123"
                   value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })}
                 />
-                <span className="hint">US numbers can be typed as 10 digits. For other countries, start with + and the country code.</span>
+                <span className="hint">A US or Canadian number, typed as 10 digits.</span>
               </label>
-              <div className="flex flex-wrap items-center gap-3">
-                <button type="button" className="btn btn-sm btn-secondary" onClick={testCall} disabled={calling || dirty || !data.phone}>
-                  <PhoneCall aria-hidden size={15} /> {calling ? 'Calling…' : 'Call me now to test'}
-                </button>
-                {dirty && data.phone !== form.phone && <span className="hint">Save first, then test.</span>}
-              </div>
+              {data.phone && !dirty && !data.phone_verified && !verify && (
+                <div className="notice notice-warn flex flex-wrap items-center gap-3">
+                  <span className="min-w-0 flex-1">Reminder calls won’t start until you verify this number. We’ll call it and read you a 6-digit code.</span>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={startVerify} disabled={verifying}>
+                    {verifying ? 'Calling…' : 'Verify this number'}
+                  </button>
+                </div>
+              )}
+              {verify && !data.phone_verified && (
+                <div className="flex flex-col gap-3 rounded-[10px] border border-line-strong p-4">
+                  <p className="text-sm text-ink-2">
+                    {verify.demoCode
+                      ? <>Demo mode: no phone can ring, so here is your code: <strong className="tabular-nums text-ink">{verify.demoCode}</strong></>
+                      : <>We’re calling {data.phone} now. Type the 6-digit code you hear. It works for 10 minutes.</>}
+                  </p>
+                  <div className="flex flex-wrap items-end gap-2">
+                    <label className="field w-40">
+                      Code
+                      <input
+                        inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" placeholder="123456"
+                        value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                        onKeyDown={(e) => e.key === 'Enter' && code.length === 6 && confirmVerify(e)}
+                      />
+                    </label>
+                    <button type="button" className="btn btn-primary" onClick={confirmVerify} disabled={verifying || code.length !== 6}>Confirm</button>
+                    <button type="button" className="btn btn-ghost" onClick={startVerify} disabled={verifying}>Call again</button>
+                  </div>
+                </div>
+              )}
+              {data.phone && !dirty && data.phone_verified && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-ok"><ShieldCheck aria-hidden size={16} /> Verified</span>
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={testCall} disabled={calling}>
+                    <PhoneCall aria-hidden size={15} /> {calling ? 'Calling…' : 'Call me now to test'}
+                  </button>
+                </div>
+              )}
+              {dirty && data.phone !== form.phone && <span className="hint">Save first, then verify the new number.</span>}
               <p className="hint">The call says your medicine names out loud, and may leave them on voicemail. Only use a phone that’s yours.</p>
               {!data.calls_live && (
                 <p className="notice notice-warn">

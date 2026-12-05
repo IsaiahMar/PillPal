@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""
     twilio_from_number: str = ""  # your Twilio number, e.g. +15551234567
+    # Only these country codes can be called (stops calls to expensive destinations).
+    call_country_codes: list[str] = ["+1"]
+    # Safety cap on reminder calls to one patient in any 24 hours.
+    max_calls_per_day: int = 30
 
     # Email (any SMTP server). Leave SMTP_HOST blank for simulated mode.
     smtp_host: str = ""

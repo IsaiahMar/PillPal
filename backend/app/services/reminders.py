@@ -7,12 +7,12 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from ..config import Settings
-from ..models import CareLink, DoseEvent, Medication, Notification, Profile, ReminderSettings
+from ..models import CareLink, DoseEvent, Medication, Notification, PhoneVerification, Profile, ReminderSettings
 from ..timeutil import friendly_time
 from . import notify
 from .doses import ensure_today_events
@@ -40,6 +40,24 @@ def finish(db: Session, claimed: list[Notification], status: str, detail: str) -
         n.status = status
         n.detail = detail[:255]
     db.commit()
+
+
+def phone_verified(db: Session, rs: ReminderSettings | None) -> bool:
+    """Has this patient proved the saved number is theirs (see routers/reminders.py)?"""
+    if rs is None or not rs.phone:
+        return False
+    v = db.get(PhoneVerification, rs.patient_id)
+    return v is not None and v.verified_at is not None and v.phone == rs.phone
+
+
+def calls_in_last_day(db: Session, patient_id: str, now: datetime) -> int:
+    return db.scalar(
+        select(func.count()).select_from(Notification).where(
+            Notification.patient_id == patient_id,
+            Notification.channel == "call",
+            Notification.created_at > now - timedelta(hours=24),
+        )
+    )
 
 
 def first_name(profile: Profile) -> str:
@@ -84,7 +102,12 @@ def send_due_reminders(
         return 0
 
     channels = []
-    if rs.call_enabled and rs.phone:
+    if (
+        rs.call_enabled
+        and phone_verified(db, rs)
+        and notify.callable_number(settings, rs.phone)
+        and calls_in_last_day(db, patient.id, now) < settings.max_calls_per_day
+    ):
         channels.append(("call", rs.phone))
     if rs.email_enabled and patient.email:
         channels.append(("email", patient.email))
@@ -96,7 +119,7 @@ def send_due_reminders(
             # Doses at the same time share one call / one email.
             claimed, meds = [], []
             for e in group:
-                n = claim(db, patient_id=patient.id, dose_event_id=e.id, kind="due", channel=channel, recipient=recipient)
+                n = claim(db, patient_id=patient.id, dose_event_id=e.id, kind="due", channel=channel, recipient=recipient, created_at=now)
                 if n is not None:
                     claimed.append(n)
                     meds.append(e.medication)
@@ -148,20 +171,20 @@ def notify_missed(db: Session, now: datetime, settings: Settings) -> int:
                 continue
             claimed, lines = [], []
             for e in missed:
-                n = claim(db, patient_id=patient_id, dose_event_id=e.id, kind="missed", channel="email", recipient=cg.email)
+                n = claim(db, patient_id=patient_id, dose_event_id=e.id, kind="missed", channel="email", recipient=cg.email, created_at=now)
                 if n is not None:
                     claimed.append(n)
                     lines.append(f"  - {friendly_time(e.scheduled_for.astimezone(tz).time())}: {e.medication.name}, {e.medication.dose}")
             if not claimed:
                 continue
             body = (
-                f"Hi {first_name(cg)},\n\n{patient.full_name} hasn't confirmed "
+                f"Hi {first_name(cg)},\n\n{notify.plain_name(patient.full_name)} hasn't confirmed "
                 f"{'this dose' if len(lines) == 1 else 'these doses'} in PillPal:\n\n" + "\n".join(lines) + "\n\n"
                 "This means the dose wasn't marked as taken. It may still have been taken. "
                 f"You might want to check in.\n\nSee their day: {settings.frontend_url}/today"
             )
             status, detail = notify.send_email(
-                settings, cg.email, f"PillPal: {first_name(patient)} may have missed a dose", body
+                settings, cg.email, f"PillPal: {notify.plain_name(first_name(patient))} may have missed a dose", body
             )
             finish(db, claimed, status, detail)
             sent += 1

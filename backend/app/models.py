@@ -151,3 +151,17 @@ class CareInvite(Base):
     caregiver_id: Mapped[str | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class PhoneVerification(Base):
+    """Proof that a patient can answer the phone number they entered. PillPal calls the number and
+    reads out a code; reminder calls only go to a number once its code has been typed back in."""
+
+    __tablename__ = "phone_verifications"
+
+    patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), primary_key=True)
+    phone: Mapped[str] = mapped_column(String(20))
+    code_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

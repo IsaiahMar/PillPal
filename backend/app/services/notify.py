@@ -33,6 +33,21 @@ def normalize_phone(raw: str, default_country: str = "1") -> str:
     return number
 
 
+# Premium-rate numbers inside +1 that bill the caller.
+PREMIUM_PREFIXES = ("+1900", "+1976")
+
+
+def callable_number(settings: Settings, phone: str) -> bool:
+    """True if PillPal is willing to dial this number at all."""
+    return phone.startswith(tuple(settings.call_country_codes)) and not phone.startswith(PREMIUM_PREFIXES)
+
+
+def plain_name(name: str) -> str:
+    """A person's name made safe to drop into an email: no links, no line breaks."""
+    name = re.sub(r"(https?://|www\.)\S+", "", name, flags=re.I)
+    return re.sub(r"\s+", " ", name).strip()[:60] or "A PillPal user"
+
+
 def call_twiml(message: str) -> str:
     """The message is spoken twice, in case the first words are lost while picking up."""
     say = f'<Say voice="alice">{escape(message)}</Say>'
