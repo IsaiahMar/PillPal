@@ -20,6 +20,7 @@ from ..models import CareInvite, CareLink, Notification, Profile
 from ..schemas import CaregiverInviteIn, CaregiverOut, InviteAcceptIn, InviteForMe, PatientRecord, PatientSummary
 from ..services import doses as svc
 from ..services import notify
+from .dev import DEMO_ACCOUNTS
 from .doctors import _summary_fields
 
 # ------------------------------------------------------------------ patient side
@@ -27,6 +28,7 @@ from .doctors import _summary_fields
 patient_router = APIRouter(prefix="/api/caregivers", tags=["caregivers (patient)"])
 
 MAX_CAREGIVERS = 10
+MAX_INVITES_PER_DAY = 10
 RESEND_GAP = timedelta(seconds=60)
 
 
@@ -83,6 +85,16 @@ def invite_caregiver(
     # Invitations send email to an address the patient typed, so keep them from being used to pester people.
     if invite is not None and now - invite.created_at < RESEND_GAP:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "You just invited that person. Wait a minute before sending it again.")
+    sent_today = db.scalar(
+        select(func.count()).select_from(Notification).where(
+            Notification.patient_id == patient.id,
+            Notification.kind == "invite",
+            Notification.created_at > now - timedelta(hours=24),
+        )
+    )
+    if sent_today >= MAX_INVITES_PER_DAY:
+        # Counted from the send log, so deleting invitations doesn't reset it.
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "You've sent a lot of invitations today. Try again tomorrow.")
     if invite is None:
         count = db.scalar(select(func.count()).select_from(CareInvite).where(CareInvite.patient_id == patient.id))
         if count >= MAX_CAREGIVERS:
@@ -95,14 +107,15 @@ def invite_caregiver(
     invite.expires_at = now + timedelta(days=settings.invite_valid_days)
     db.commit()
 
+    inviter = notify.plain_name(patient.full_name)
     result, detail = notify.send_email(
         settings,
         email,
-        f"{patient.full_name} invited you to PillPal",
-        f"Hello,\n\n{patient.full_name} would like you to be their caregiver on PillPal. You'll be able to see "
+        f"{inviter} invited you to PillPal",
+        f"Hello,\n\n{inviter} would like you to be their caregiver on PillPal. You'll be able to see "
         "their daily medicines, and we'll email you if a dose is missed.\n\n"
         f"Accept the invitation: {invite_url(invite, settings)}\n\n"
-        f"This link works for {settings.invite_valid_days} days. If you don't know {patient.full_name}, ignore this email.",
+        f"This link works for {settings.invite_valid_days} days. If you don't know {inviter}, ignore this email.",
     )
     db.add(Notification(
         patient_id=patient.id, kind="invite", channel="email", recipient=email, status=result,
@@ -147,12 +160,23 @@ def _accept(db: Session, invite: CareInvite | None, caregiver: Profile, now: dat
     db.commit()
 
 
+def _demo_account(caregiver: Profile, settings: Settings) -> bool:
+    """Matching an invitation to whoever signs in with that email is only safe if the email is
+    proven to be theirs. A sign-up email may be unconfirmed, so real accounts must use the secret
+    link from the invitation. The built-in demo accounts (DEV_LOGIN) have fixed, server-issued
+    emails, so for those the shortcut is kept to make demos easy."""
+    return settings.dev_login and DEMO_ACCOUNTS.get(caregiver.email.lower()) == caregiver.id
+
+
 @care_router.get("/invites", response_model=list[InviteForMe])
 def invites_for_me(
-    caregiver: Profile = Depends(get_caregiver), db: Session = Depends(get_db), now: datetime = Depends(get_now)
+    caregiver: Profile = Depends(get_caregiver),
+    db: Session = Depends(get_db),
+    now: datetime = Depends(get_now),
+    settings: Settings = Depends(get_settings),
 ):
-    """Pending invitations addressed to the email this caregiver signs in with."""
-    if not caregiver.email:
+    """Pending invitations addressed to this caregiver's email. Demo accounts only: see _demo_account."""
+    if not _demo_account(caregiver, settings):
         return []
     rows = db.execute(
         select(CareInvite, Profile.full_name)
@@ -173,9 +197,10 @@ def accept_my_invite(
     caregiver: Profile = Depends(get_caregiver),
     db: Session = Depends(get_db),
     now: datetime = Depends(get_now),
+    settings: Settings = Depends(get_settings),
 ):
-    invite = db.get(CareInvite, invite_id)
-    if invite is not None and (not caregiver.email or invite.email.lower() != caregiver.email.lower()):
+    invite = db.get(CareInvite, invite_id) if _demo_account(caregiver, settings) else None
+    if invite is not None and invite.email.lower() != caregiver.email.lower():
         invite = None  # not addressed to this person
     _accept(db, invite, caregiver, now)
 

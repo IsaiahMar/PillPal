@@ -1,21 +1,40 @@
-"""Reminder settings: the patient's phone number and which reminders they want."""
+"""Reminder settings: the patient's phone number and which reminders they want.
+
+A number has to be verified before PillPal will call it: we ring it once, read out a code, and
+the patient types the code back in. That stops anyone pointing reminder calls at a stranger.
+"""
+import hashlib
+import hmac
+import secrets
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..config import Settings, get_settings
 from ..db import get_db
 from ..deps import get_now, get_patient
-from ..models import DoseEvent, Medication, Notification, Profile, ReminderSettings
-from ..schemas import NotificationOut, ReminderSettingsIn, ReminderSettingsOut
+from ..models import DoseEvent, Medication, Notification, PhoneVerification, Profile, ReminderSettings
+from ..schemas import (
+    NotificationOut, ReminderSettingsIn, ReminderSettingsOut, VerifyConfirmIn, VerifyStartOut,
+)
 from ..services import notify
-from ..services.reminders import first_name
+from ..services.reminders import calls_in_last_day, first_name, phone_verified
 
 router = APIRouter(prefix="/api/reminders", tags=["reminders"])
 
 TEST_CALL_GAP = timedelta(seconds=60)
+CODE_VALID = timedelta(minutes=10)
+CODE_ATTEMPTS = 5
+VERIFY_CALLS_PER_HOUR = 3
+
+
+def note_out(n: Notification, med_name: str | None = None) -> NotificationOut:
+    return NotificationOut(
+        id=n.id, kind=n.kind, channel=n.channel, recipient=n.recipient, status=n.status,
+        detail=n.detail, medication_name=med_name, created_at=n.created_at,
+    )
 
 
 def to_out(db: Session, patient: Profile, rs: ReminderSettings | None, settings: Settings) -> ReminderSettingsOut:
@@ -29,19 +48,18 @@ def to_out(db: Session, patient: Profile, rs: ReminderSettings | None, settings:
     ).all()
     return ReminderSettingsOut(
         phone=rs.phone if rs else "",
+        phone_verified=phone_verified(db, rs),
         call_enabled=bool(rs and rs.call_enabled),
         email_enabled=bool(rs and rs.email_enabled),
         email=patient.email,
         calls_live=settings.calls_configured,
         email_live=settings.email_configured,
-        recent=[
-            NotificationOut(
-                id=n.id, kind=n.kind, channel=n.channel, recipient=n.recipient, status=n.status,
-                detail=n.detail, medication_name=med_name, created_at=n.created_at,
-            )
-            for n, med_name in rows
-        ],
+        recent=[note_out(n, med_name) for n, med_name in rows],
     )
+
+
+def code_hash(patient_id: str, code: str) -> str:
+    return hashlib.sha256(f"{patient_id}:{code}".encode()).hexdigest()
 
 
 @router.get("", response_model=ReminderSettingsOut)
@@ -64,6 +82,8 @@ def save_settings(
             phone = notify.normalize_phone(body.phone)
         except ValueError as exc:
             raise HTTPException(422, str(exc))
+        if not notify.callable_number(settings, phone):
+            raise HTTPException(422, "PillPal can't call that number. Use a regular US or Canadian phone number.")
     if body.call_enabled and not phone:
         raise HTTPException(422, "Add your phone number to get reminder calls.")
     if body.email_enabled and not patient.email:
@@ -79,6 +99,102 @@ def save_settings(
     return to_out(db, patient, rs, settings)
 
 
+@router.post("/verify", response_model=VerifyStartOut)
+def start_verification(
+    patient: Profile = Depends(get_patient),
+    db: Session = Depends(get_db),
+    now: datetime = Depends(get_now),
+    settings: Settings = Depends(get_settings),
+):
+    """Call the saved number and read out a 6-digit code."""
+    rs = db.get(ReminderSettings, patient.id)
+    if rs is None or not rs.phone:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Save your phone number first.")
+    if phone_verified(db, rs):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This number is already verified.")
+    # The same limits as every other call: this endpoint dials the number too.
+    if not notify.callable_number(settings, rs.phone):
+        raise HTTPException(422, "PillPal can't call that number. Use a regular US or Canadian phone number.")
+    if calls_in_last_day(db, patient.id, now) >= settings.max_calls_per_day:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "PillPal has called this number a lot today. Try again tomorrow.")
+    recent = db.scalar(
+        select(func.count()).select_from(Notification).where(
+            Notification.patient_id == patient.id,
+            Notification.kind == "verify",
+            Notification.created_at > now - timedelta(hours=1),
+        )
+    )
+    if recent >= VERIFY_CALLS_PER_HOUR:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many verification calls. Please try again in an hour.")
+
+    code = f"{secrets.randbelow(10**6):06d}"
+    v = db.get(PhoneVerification, patient.id)
+    if v is None:
+        v = PhoneVerification(patient_id=patient.id, phone=rs.phone, code_hash="", expires_at=now)
+        db.add(v)
+    v.phone = rs.phone
+    v.code_hash = code_hash(patient.id, code)
+    v.expires_at = now + CODE_VALID
+    v.attempts = 0
+    v.verified_at = None
+
+    spoken = ", ".join(code)
+    result, detail = notify.place_call(
+        settings, rs.phone,
+        f"Hello. This is PillPal. Your verification code is: {spoken}. Once more, your code is: {spoken}. Goodbye.",
+    )
+    if result == "simulated":
+        detail = "Calling isn't connected, so no phone rang."  # never store the code in the log
+    db.add(Notification(
+        patient_id=patient.id, kind="verify", channel="call", recipient=rs.phone,
+        status=result, detail=detail[:255], created_at=now,
+    ))
+    db.commit()
+    # With no phone service there is no way to hear the code, so demo mode shows it on screen.
+    return VerifyStartOut(status=result, detail=detail, demo_code=code if result == "simulated" else None)
+
+
+@router.post("/verify/confirm", response_model=ReminderSettingsOut)
+def confirm_verification(
+    body: VerifyConfirmIn,
+    patient: Profile = Depends(get_patient),
+    db: Session = Depends(get_db),
+    now: datetime = Depends(get_now),
+    settings: Settings = Depends(get_settings),
+):
+    rs = db.get(ReminderSettings, patient.id)
+    v = db.get(PhoneVerification, patient.id)
+    if rs is None or v is None or v.phone != rs.phone or v.verified_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Ask for a new code first.")
+    expected = v.code_hash
+    # Use up one attempt in a single UPDATE, so guesses sent at the same moment can't all slip
+    # past the limit. The code is only compared if this request really got an attempt.
+    got_attempt = db.execute(
+        update(PhoneVerification)
+        .where(
+            PhoneVerification.patient_id == patient.id,
+            PhoneVerification.verified_at.is_(None),
+            PhoneVerification.expires_at > now,
+            PhoneVerification.attempts < CODE_ATTEMPTS,
+        )
+        .values(attempts=PhoneVerification.attempts + 1)
+    ).rowcount
+    db.commit()
+    if not got_attempt:
+        raise HTTPException(status.HTTP_410_GONE, "That code has expired. Ask for a new one.")
+    ok = hmac.compare_digest(expected, code_hash(patient.id, body.code))
+    if ok:
+        db.execute(
+            update(PhoneVerification)
+            .where(PhoneVerification.patient_id == patient.id, PhoneVerification.phone == rs.phone)
+            .values(verified_at=now)
+        )
+        db.commit()
+    if not ok:
+        raise HTTPException(422, "That code doesn't match. Check it and try again.")
+    return to_out(db, patient, rs, settings)
+
+
 @router.post("/test-call", response_model=NotificationOut)
 def test_call(
     patient: Profile = Depends(get_patient),
@@ -90,6 +206,8 @@ def test_call(
     rs = db.get(ReminderSettings, patient.id)
     if rs is None or not rs.phone:
         raise HTTPException(status.HTTP_409_CONFLICT, "Save your phone number first.")
+    if not phone_verified(db, rs):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Verify your phone number first.")
     last = db.scalars(
         select(Notification)
         .where(Notification.patient_id == patient.id, Notification.kind == "test")
@@ -98,6 +216,8 @@ def test_call(
     ).first()
     if last is not None and now - last.created_at < TEST_CALL_GAP:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Please wait a minute before trying another test call.")
+    if calls_in_last_day(db, patient.id, now) >= settings.max_calls_per_day:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "PillPal has called this number a lot today. Try again tomorrow.")
     message = (
         f"Hello {first_name(patient)}. This is a test call from PillPal. "
         "When it is time to take your medicine, we will call this number and tell you which one. Goodbye."
@@ -109,7 +229,4 @@ def test_call(
     )
     db.add(n)
     db.commit()
-    return NotificationOut(
-        id=n.id, kind=n.kind, channel=n.channel, recipient=n.recipient, status=n.status,
-        detail=n.detail, medication_name=None, created_at=n.created_at,
-    )
+    return note_out(n)

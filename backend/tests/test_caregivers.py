@@ -3,7 +3,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.db import get_db
 from app.services import notify
 from app.services.reminders import run_tick
@@ -56,17 +56,35 @@ def test_invite_then_accept_by_link(client, patient, caregiver):
     assert client.post("/api/caregivers", json={"email": "cg-1@example.com"}, headers=patient).status_code == 409
 
 
-def test_accept_from_the_invitation_shown_at_sign_in(client, patient, caregiver):
-    inv = invite(client, patient)
-    pending = client.get("/api/care/invites", headers=CG).json()
-    assert [(p["id"], p["patient_name"]) for p in pending] == [(inv["id"], "Rose Smith")]
-    # It isn't offered to, or acceptable by, anyone else.
-    assert client.get("/api/care/invites", headers=OTHER).json() == []
-    assert client.post(f"/api/care/invites/{inv['id']}/accept", headers=OTHER).status_code == 404
-
-    assert client.post(f"/api/care/invites/{inv['id']}/accept", headers=CG).status_code == 204
+def test_email_match_is_not_enough_to_accept(client, patient, caregiver):
+    """Sign-up emails may be unconfirmed, so knowing the invited address must not grant access."""
+    inv = invite(client, patient)  # addressed to cg-1@example.com, which is CG's email
     assert client.get("/api/care/invites", headers=CG).json() == []
-    assert len(client.get("/api/care/patients", headers=CG).json()) == 1
+    assert client.post(f"/api/care/invites/{inv['id']}/accept", headers=CG).status_code == 404
+    assert client.get("/api/care/patients", headers=CG).json() == []
+    # The secret link still works.
+    assert client.post("/api/care/accept", json={"token": token_of(inv)}, headers=CG).status_code == 204
+
+
+def test_demo_caregiver_sees_invitation_at_sign_in(client, patient):
+    """The built-in demo accounts have fixed, server-issued emails, so the shortcut is kept for them."""
+    from app.models import Profile
+
+    client.app.dependency_overrides[get_settings] = lambda: Settings(_env_file=None, dev_login=True, supabase_jwt_secret="x" * 40)
+    demo, other = as_user("demo-caregiver"), as_user("cg-2")
+    for h in (demo, other):
+        client.put("/api/me", json={"full_name": "Dana Lee", "role": "caregiver"}, headers=h)
+    db = next(client.app.dependency_overrides[get_db]())
+    for user_id in ("demo-caregiver", "cg-2"):
+        db.get(Profile, user_id).email = "dana@example.com"  # cg-2 merely claims the same address
+    db.commit()
+
+    inv = invite(client, patient, "dana@example.com")
+    assert client.get("/api/care/invites", headers=other).json() == []
+    assert client.post(f"/api/care/invites/{inv['id']}/accept", headers=other).status_code == 404
+    assert [p["patient_name"] for p in client.get("/api/care/invites", headers=demo).json()] == ["Rose Smith"]
+    assert client.post(f"/api/care/invites/{inv['id']}/accept", headers=demo).status_code == 204
+    assert len(client.get("/api/care/patients", headers=demo).json()) == 1
 
 
 def test_invitation_expires_and_can_be_resent(client, patient, caregiver, clock):
@@ -138,11 +156,30 @@ def test_no_missed_email_when_the_dose_was_taken(client, patient, caregiver, clo
 
 
 def test_invitations_are_limited(client, patient, caregiver, clock):
-    invite(client, patient)
+    inv = invite(client, patient)
     # Re-sending straight away is refused; a minute later it works.
     assert client.post("/api/caregivers", json={"email": "cg-1@example.com"}, headers=patient).status_code == 429
     clock.now += timedelta(seconds=61)
     invite(client, patient)
-    for i in range(9):
+
+    # Ten invitation emails a day, and deleting invitations doesn't reset the count.
+    for i in range(8):
         invite(client, patient, f"friend{i}@example.com")
-    assert client.post("/api/caregivers", json={"email": "one-too-many@example.com"}, headers=patient).status_code == 409
+    assert client.delete(f"/api/caregivers/{inv['id']}", headers=patient).status_code == 204
+    assert client.post("/api/caregivers", json={"email": "late@example.com"}, headers=patient).status_code == 429
+
+    # Separately, at most ten caregivers and invitations at once.
+    clock.now += timedelta(days=1, minutes=1)
+    invite(client, patient, "nine@example.com")
+    invite(client, patient, "ten@example.com")
+    assert client.post("/api/caregivers", json={"email": "eleven@example.com"}, headers=patient).status_code == 409
+
+
+def test_links_in_a_name_never_reach_the_email(client, caregiver, monkeypatch):
+    emails = []
+    monkeypatch.setattr(notify, "send_email", lambda s, to, subj, body: (emails.append((subj, body)), ("sent", "ok"))[1])
+    h = as_user("pat-9")
+    client.put("/api/me", json={"full_name": "Win a prize http://evil.example/x", "role": "patient"}, headers=h)
+    client.post("/api/caregivers", json={"email": "victim@example.com"}, headers=h)
+    subject, body = emails[0]
+    assert "evil.example" not in subject and "evil.example" not in body and "Win a prize" in subject

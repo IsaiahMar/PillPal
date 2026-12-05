@@ -95,7 +95,7 @@ export default function CaregiverHome() {
         <section className="panel flex flex-col items-start gap-2 p-8">
           <h2 className="text-xl">Nobody has invited you yet</h2>
           <p className="max-w-lg text-ink-2">
-            Ask the person you help to open <strong>Caregivers</strong> in their PillPal and invite you with this email: {profile.email}. Their medicines will show up here once you accept.
+            Ask the person you help to open <strong>Caregivers</strong> in their PillPal and invite you at {profile.email}. Then open the link in the invitation email, and their medicines will show up here.
           </p>
         </section>
       )}

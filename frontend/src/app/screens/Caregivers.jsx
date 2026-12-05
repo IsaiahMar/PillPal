@@ -132,7 +132,7 @@ export default function Caregivers() {
             <label className="field">
               Their email
               <input type="email" required autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="daughter@example.com" />
-              <span className="hint">We’ll email them a link. They sign up as “I help someone else” and accept.</span>
+              <span className="hint">We’ll email them a private link. They open it and sign up as “I help someone else”.</span>
             </label>
             <button className="btn btn-primary w-full" disabled={busy}>{busy ? 'Sending…' : 'Send invitation'}</button>
           </div>
