@@ -9,10 +9,19 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
     <label for="name">1. Medication name</label>
-    <input id="name" name="name" required placeholder="e.g. Lisinopril" value="{{ med.name if med else '' }}">
+    <input id="name" name="name" required placeholder="e.g. Lisinopril" value="{{ med.name if med else '' }}"
+           autocomplete="off" aria-describedby="name-hint" aria-controls="name-suggestions"
+           data-suggest-url="{{ url_for('drug_suggestions') }}">
+    <p id="name-hint" class="hint">Start typing and tap your medication. Suggestions come from the
+      FDA drug list. Always check them against your prescription label.</p>
+    <div id="name-suggestions" class="suggestions" aria-live="polite"></div>
 
     <label for="dose">2. Dose</label>
     <input id="dose" name="dose" required placeholder="e.g. 10 mg" value="{{ med.dose if med else '' }}">
+    <div id="dose-suggestions" class="chip-row" hidden>
+      <p class="hint" id="dose-chips-label">This medication comes in:</p>
+      <div class="chips" role="group" aria-labelledby="dose-chips-label"></div>
+    </div>
 
     <fieldset>
       <legend>3. What time(s) of day?</legend>
@@ -44,4 +53,5 @@
   </form>
   {% endif %}
 </section>
+<script src="{{ url_for('static', filename='med_form.js') }}" defer></script>
 {% endblock %}

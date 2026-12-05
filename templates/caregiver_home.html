@@ -11,6 +11,7 @@
             <strong>{{ s.patient.name }}</strong>
             <span>{{ s.taken }} of {{ s.total }} doses taken today</span>
             {% if s.missed %}<span class="missed-badge">⚠️ {{ s.missed }} missed</span>{% endif %}
+            {% if s.at_risk %}<span class="risk-badge">💡 {{ s.at_risk }} later today likely to be missed</span>{% endif %}
           </a>
         </li>
       {% endfor %}

@@ -1,0 +1,89 @@
+{
+  "trained_at": "2026-11-30T22:09:49",
+  "data": {
+    "simulated_patients": 400,
+    "days": 90,
+    "seed": 42,
+    "doses": 186660,
+    "miss_rate": 0.3013
+  },
+  "selected_model": "logistic_regression",
+  "threshold": 0.27,
+  "results": {
+    "baseline_always_average": {
+      "threshold": 0.05,
+      "test": {
+        "roc_auc": 0.5,
+        "pr_auc": 0.2953,
+        "brier": 0.2081,
+        "precision": 0.2953,
+        "recall": 1.0,
+        "f1": 0.4559,
+        "flagged_share": 1.0
+      }
+    },
+    "logistic_regression": {
+      "threshold": 0.27,
+      "test": {
+        "roc_auc": 0.7186,
+        "pr_auc": 0.5043,
+        "brier": 0.1825,
+        "precision": 0.435,
+        "recall": 0.7034,
+        "f1": 0.5376,
+        "flagged_share": 0.4775
+      }
+    },
+    "gradient_boosting": {
+      "threshold": 0.24,
+      "test": {
+        "roc_auc": 0.7172,
+        "pr_auc": 0.5027,
+        "brier": 0.1828,
+        "precision": 0.4128,
+        "recall": 0.7692,
+        "f1": 0.5373,
+        "flagged_share": 0.5502
+      }
+    },
+    "baseline_recent_misses": {
+      "threshold": 0.22,
+      "test": {
+        "roc_auc": 0.6934,
+        "pr_auc": 0.4578,
+        "brier": 0.1943,
+        "precision": 0.4063,
+        "recall": 0.7225,
+        "f1": 0.5201,
+        "flagged_share": 0.525
+      }
+    },
+    "oracle_true_probability": {
+      "threshold": 0.3,
+      "test": {
+        "roc_auc": 0.7974,
+        "pr_auc": 0.6533,
+        "brier": 0.156,
+        "precision": 0.5329,
+        "recall": 0.6951,
+        "f1": 0.6033,
+        "flagged_share": 0.3852
+      }
+    }
+  },
+  "feature_importance": {
+    "adh_patient_7d": 0.077,
+    "adh_slot_14d": 0.018,
+    "missed_slot_yesterday": 0.0087,
+    "adh_slot_same_weekday_4w": 0.0084,
+    "is_weekend": 0.0063,
+    "patient_doses_per_day": 0.0029,
+    "hour": 0.0024,
+    "slot_streak": 0.0013,
+    "day_of_week": 0.0002,
+    "adh_med_7d": 0.0,
+    "pills_per_dose": -0.0,
+    "history_days": -0.0001,
+    "med_doses_per_day": -0.0002
+  }
+}

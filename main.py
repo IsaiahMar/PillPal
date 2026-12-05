@@ -9,20 +9,33 @@ Run locally:
 import os
 import re
 import secrets
-import sqlite3
 from datetime import date, datetime, timedelta
 from functools import wraps
 
-from flask import (Flask, abort, flash, g, redirect, render_template, request,
-                   session, url_for)
+from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, request,
+                   send_from_directory, session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import db as database
+from db import IntegrityError
+from drugdata.lookup import search as search_drugs
+from ml.predict import predict_today
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+try:  # load settings such as DATABASE_URL from a .env file (see .env.example)
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(BASE_DIR, ".env"))
+except ImportError:
+    pass
 
 app = Flask(__name__)
 app.config.update(
     SECRET_KEY=os.environ.get("PILLPAL_SECRET_KEY", "dev-only-change-me"),
+    # SQLite file, used when DATABASE_URL is not set.
     DATABASE=os.environ.get("PILLPAL_DB", os.path.join(BASE_DIR, "instance", "pillpal.db")),
+    # mysql://user:password@host:3306/dbname to use MySQL instead (set it in .env).
+    DATABASE_URL=os.environ.get("DATABASE_URL") or None,
 )
 
 # A dose counts as "missed" this many minutes after its scheduled time.
@@ -35,11 +48,23 @@ TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 # ---------------------------------------------------------------- database
 
+def connect_db():
+    """A new connection to MySQL (if DATABASE_URL is set) or the SQLite file."""
+    return database.connect(app.config["DATABASE"], app.config.get("DATABASE_URL"))
+
+
+def using_mysql():
+    return database.is_mysql(app.config.get("DATABASE_URL"))
+
+
+def database_exists():
+    """For SQLite: has the file been created yet? (A MySQL database is created by setup_mysql.py.)"""
+    return using_mysql() or os.path.exists(app.config["DATABASE"])
+
+
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(app.config["DATABASE"])
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys = ON")
+        g.db = connect_db()
     return g.db
 
 
@@ -51,9 +76,9 @@ def close_db(_exc):
 
 
 def init_db():
-    os.makedirs(os.path.dirname(app.config["DATABASE"]), exist_ok=True)
-    db = sqlite3.connect(app.config["DATABASE"])
-    with open(os.path.join(BASE_DIR, "schema.sql"), encoding="utf-8") as f:
+    """Erase all data and create fresh tables (schema.sql or schema_mysql.sql)."""
+    db = connect_db()
+    with open(database.schema_path(app.config.get("DATABASE_URL")), encoding="utf-8") as f:
         db.executescript(f.read())
     db.close()
 
@@ -131,6 +156,7 @@ def todays_schedule(user_id):
         (today.isoformat(), user_id),
     ).fetchall()
 
+    risks = miss_risks(user_id)
     doses = []
     for r in rows:
         due_at = datetime.combine(today, datetime.strptime(r["time_of_day"], "%H:%M").time())
@@ -142,8 +168,21 @@ def todays_schedule(user_id):
             status = "due"
         else:
             status = "upcoming"
-        doses.append({**dict(r), "status": status})
+        risk = risks.get((r["med_id"], r["time_of_day"]), {})
+        doses.append({**dict(r), "status": status,
+                      "risk": risk.get("risk"),
+                      # Only warn about doses that can still be taken.
+                      "high_risk": risk.get("high", False) and status in ("upcoming", "due")})
     return doses
+
+
+def miss_risks(user_id):
+    """ML predictions for today's doses. Never lets a model problem break the dashboard."""
+    try:
+        return predict_today(get_db(), user_id)
+    except Exception:
+        app.logger.exception("Missed-dose model failed; showing dashboard without predictions")
+        return {}
 
 
 def medications_with_supply(user_id):
@@ -215,6 +254,22 @@ def read_medication_form():
     return data, errors
 
 
+# ------------------------------------------------------- mobile app (PWA)
+
+@app.route("/sw.js")
+def service_worker():
+    # Served from the site root so it can control every page, not just /static/.
+    response = send_from_directory(app.static_folder, "sw.js", mimetype="application/javascript")
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+@app.route("/manifest.webmanifest")
+def manifest():
+    return send_from_directory(app.static_folder, "manifest.webmanifest",
+                               mimetype="application/manifest+json")
+
+
 # ------------------------------------------------------------------ routes
 
 @app.route("/")
@@ -244,7 +299,7 @@ def register():
                     (name, email, generate_password_hash(password), role),
                 )
                 db.commit()
-            except sqlite3.IntegrityError:
+            except IntegrityError:
                 error = "An account with that email already exists."
             else:
                 session.clear()
@@ -293,6 +348,7 @@ def dashboard():
                 "total": len(doses),
                 "taken": sum(d["status"] == "taken" for d in doses),
                 "missed": sum(d["status"] == "missed" for d in doses),
+                "at_risk": sum(d["high_risk"] for d in doses),
             })
         return render_template("caregiver_home.html", summaries=summaries)
     return render_template("dashboard.html", readonly=False, **patient_dashboard_context(g.user))
@@ -312,6 +368,13 @@ def view_patient(patient_id):
 
 
 # --- medications
+
+@app.get("/api/drugs")
+@login_required(role="patient")
+def drug_suggestions():
+    """Medication name suggestions from the FDA NDC Directory, for the add-medication form."""
+    return jsonify(search_drugs(request.args.get("q", "")[:60]))
+
 
 @app.route("/medications/new", methods=["GET", "POST"])
 @login_required(role="patient")
@@ -405,10 +468,11 @@ def take_dose():
             "INSERT INTO dose_logs (medication_id, scheduled_date, scheduled_time, taken_at) VALUES (?, ?, ?, ?)",
             (med["id"], today, time_of_day, datetime.now().isoformat(timespec="seconds")),
         )
-        db.execute("UPDATE medications SET pills_remaining = MAX(pills_remaining - pills_per_dose, 0) WHERE id = ?",
+        db.execute("UPDATE medications SET pills_remaining = CASE WHEN pills_remaining > pills_per_dose "
+                   "THEN pills_remaining - pills_per_dose ELSE 0 END WHERE id = ?",
                    (med["id"],))
         db.commit()
-    except sqlite3.IntegrityError:  # double-click race: the other request already logged it
+    except IntegrityError:  # double-click race: the other request already logged it
         flash(f"Careful! That {med['name']} dose was already marked as taken.", "warning")
     else:
         flash(f"Got it: {med['name']} ({time12(time_of_day)}) marked as taken.", "success")
@@ -553,16 +617,171 @@ def doctor_dashboard():
         confirmed = sum(d['status'] == 'taken' for d in doses)
         overdue = any(d['status'] == 'missed' for d in doses)
         medications = medications_with_supply(user['id'])
-        patients.append(dict(id=f"PP-{user['id']}", name=user['name'],
+        patients.append(dict(patient_id=user['id'], id=f"PP-{user['id']}", name=user['name'],
             initials=''.join(part[0] for part in user['name'].split()[:2]),
             status='Needs review' if overdue else ('Up to date' if doses else 'No schedule'),
             confirmed=confirmed, scheduled=len(doses),
-            medications=[dict(name=m['name'], dose=m['dose'], time=', '.join(m['times']), remaining=m['pills_remaining'], status='Active') for m in medications],
+            medications=[dict(name=m['name'], dose=m['dose'], time=', '.join(m['times']), remaining=m['pills_remaining'], status='Active', instructions=m['instructions']) for m in medications],
             activity=[f"{d['time_of_day']} · {d['name']} · {'Confirmed' if d['status']=='taken' else d['status'].capitalize()}" for d in doses]))
     return render_template('doctor.html', patients=patients, today=date.today().isoformat(),
         confirmed=sum(p['confirmed'] for p in patients), scheduled=sum(p['scheduled'] for p in patients),
         review=sum(p['status']=='Needs review' for p in patients))
 
+
+
+def assigned_patient(patient_id):
+    if g.user is None or g.user['role'] != 'doctor':
+        abort(403)
+    if not get_db().execute('SELECT 1 FROM doctor_links WHERE patient_id=? AND doctor_id=?',
+                           (patient_id, g.user['id'])).fetchone():
+        abort(403)
+
+
+@app.get('/doctor/patients/<int:patient_id>/records')
+def doctor_records(patient_id):
+    assigned_patient(patient_id)
+    days = request.args.get('days', '7')
+    if days not in ('7', '30'):
+        abort(400)
+    start = (date.today() - timedelta(days=int(days)-1)).isoformat()
+    db = get_db()
+    history = db.execute(
+        """SELECT m.name, l.scheduled_date, l.scheduled_time, l.taken_at
+        FROM dose_logs l JOIN medications m ON m.id=l.medication_id
+        WHERE m.user_id=? AND l.scheduled_date BETWEEN ? AND ?
+        ORDER BY l.scheduled_date DESC, l.scheduled_time DESC""",
+        (patient_id, start, date.today().isoformat())).fetchall()
+    notes = db.execute(
+        """SELECT n.id,n.body,n.created_at,u.name AS author FROM doctor_notes n
+        JOIN users u ON u.id=n.doctor_id WHERE n.patient_id=? AND n.doctor_id=?
+        ORDER BY n.id DESC""", (patient_id,g.user['id'])).fetchall()
+    review = db.execute('SELECT reviewed_at,follow_up FROM doctor_reviews WHERE patient_id=? AND doctor_id=?',
+                        (patient_id,g.user['id'])).fetchone()
+    response = jsonify(history=[dict(x) for x in history], notes=[dict(x) for x in notes], review=dict(review) if review else None)
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.post('/doctor/patients/<int:patient_id>/notes')
+def save_doctor_note(patient_id):
+    assigned_patient(patient_id)
+    body = request.form.get('body','').strip()
+    if not 1 <= len(body) <= 2000:
+        return jsonify(error='Enter a note of 1–2000 characters.'), 400
+    get_db().execute('INSERT INTO doctor_notes(patient_id,doctor_id,body,created_at) VALUES(?,?,?,?)',
+                     (patient_id,g.user['id'],body,datetime.now().astimezone().isoformat(timespec='seconds')))
+    get_db().commit()
+    return jsonify(saved=True), 201
+
+
+@app.post('/doctor/patients/<int:patient_id>/review')
+def save_doctor_review(patient_id):
+    assigned_patient(patient_id)
+    follow_up = request.form.get('follow_up','').strip()
+    if follow_up:
+        try:
+            if date.fromisoformat(follow_up) < date.today():
+                raise ValueError()
+        except ValueError:
+            return jsonify(error='Choose today or a future follow-up date.'), 400
+    reviewed_at = datetime.now().astimezone().isoformat(timespec='seconds')
+    review_sql = ("INSERT INTO doctor_reviews VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE reviewed_at=VALUES(reviewed_at),follow_up=VALUES(follow_up)"
+                  if using_mysql() else "INSERT INTO doctor_reviews VALUES(?,?,?,?) ON CONFLICT(patient_id,doctor_id) DO UPDATE SET reviewed_at=excluded.reviewed_at,follow_up=excluded.follow_up")
+    get_db().execute(review_sql,
+        (patient_id,g.user['id'],reviewed_at,follow_up or None))
+    get_db().commit()
+    return jsonify(saved=True)
+
+
+def conversation_access(conversation_id):
+    if g.user is None or g.user['role'] not in ('patient','doctor'):
+        abort(403)
+    row = get_db().execute("""SELECT c.* FROM conversations c JOIN doctor_links d
+        ON d.patient_id=c.patient_id AND d.doctor_id=c.doctor_id
+        WHERE c.id=? AND (c.patient_id=? OR c.doctor_id=?)""",
+        (conversation_id,g.user['id'],g.user['id'])).fetchone()
+    if row is None:
+        abort(403)
+    return row
+
+
+@app.get('/messages')
+@login_required()
+def messages_page():
+    if g.user['role'] not in ('patient','doctor'):
+        abort(403)
+    doctors, medications = [], []
+    if g.user['role'] == 'patient':
+        doctors = get_db().execute('SELECT u.id,u.name FROM users u JOIN doctor_links d ON d.doctor_id=u.id WHERE d.patient_id=?', (g.user['id'],)).fetchall()
+        medications = get_db().execute('SELECT id,name FROM medications WHERE user_id=? AND active=1', (g.user['id'],)).fetchall()
+    return render_template('messages.html', doctors=doctors, medications=medications)
+
+
+@app.get('/api/conversations')
+def conversations_list():
+    if g.user is None or g.user['role'] not in ('patient','doctor'):
+        abort(403)
+    rows = get_db().execute("""SELECT c.id,c.subject, p.name AS patient, d.name AS doctor,
+        med.name AS medication,
+        (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id AND m.sender_id!=? AND m.read_at IS NULL) AS unread
+        FROM conversations c JOIN doctor_links link ON link.patient_id=c.patient_id AND link.doctor_id=c.doctor_id
+        JOIN users p ON p.id=c.patient_id JOIN users d ON d.id=c.doctor_id
+        LEFT JOIN medications med ON med.id=c.medication_id
+        WHERE c.patient_id=? OR c.doctor_id=?
+        ORDER BY (SELECT MAX(id) FROM messages WHERE conversation_id=c.id) DESC""",
+        (g.user['id'],g.user['id'],g.user['id'])).fetchall()
+    response=jsonify([dict(x) for x in rows]); response.headers['Cache-Control']='no-store'
+    return response
+
+
+@app.post('/api/conversations')
+@login_required(role='patient')
+def start_conversation():
+    doctor_id=request.form.get('doctor_id','')
+    subject=request.form.get('subject','').strip()
+    body=request.form.get('body','').strip()
+    medication_id=request.form.get('medication_id','') or None
+    db=get_db()
+    if not db.execute('SELECT 1 FROM doctor_links WHERE patient_id=? AND doctor_id=?',(g.user['id'],doctor_id)).fetchone():
+        abort(403)
+    if medication_id and not db.execute('SELECT 1 FROM medications WHERE id=? AND user_id=? AND active=1',(medication_id,g.user['id'])).fetchone():
+        abort(403)
+    if not 1 <= len(subject) <= 120 or not 1 <= len(body) <= 4000:
+        return jsonify(error='Enter a subject (1–120 characters) and message (1–4000 characters).'),400
+    cid=db.execute('INSERT INTO conversations(patient_id,doctor_id,medication_id,subject,created_at) VALUES(?,?,?,?,?)',
+        (g.user['id'],doctor_id,medication_id,subject,datetime.now().astimezone().isoformat(timespec='seconds'))).lastrowid
+    db.execute('INSERT INTO messages(conversation_id,sender_id,body,created_at) VALUES(?,?,?,?)',(cid,g.user['id'],body,datetime.now().astimezone().isoformat(timespec='seconds')))
+    db.commit()
+    return jsonify(id=cid),201
+
+
+@app.get('/api/conversations/<int:conversation_id>')
+def conversation_messages(conversation_id):
+    conversation_access(conversation_id)
+    rows=get_db().execute('SELECT m.id,m.body,m.created_at,m.sender_id,u.name AS author FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.conversation_id=? ORDER BY m.id',(conversation_id,)).fetchall()
+    response=jsonify([dict(x) for x in rows]);response.headers['Cache-Control']='no-store'
+    return response
+
+
+@app.post('/api/conversations/<int:conversation_id>/read')
+def read_conversation(conversation_id):
+    conversation_access(conversation_id)
+    try: through_id=int(request.form.get('through_id','0'))
+    except ValueError: abort(400)
+    get_db().execute("UPDATE messages SET read_at=? WHERE conversation_id=? AND sender_id!=? AND id<=? AND read_at IS NULL",(datetime.now().astimezone().isoformat(timespec='seconds'),conversation_id,g.user['id'],through_id))
+    get_db().commit()
+    return jsonify(ok=True)
+
+
+@app.post('/api/conversations/<int:conversation_id>/reply')
+def reply_conversation(conversation_id):
+    conversation_access(conversation_id)
+    body=request.form.get('body','').strip()
+    if not 1 <= len(body) <= 4000:
+        return jsonify(error='Enter a message of 1–4000 characters.'),400
+    get_db().execute('INSERT INTO messages(conversation_id,sender_id,body,created_at) VALUES(?,?,?,?)',(conversation_id,g.user['id'],body,datetime.now().astimezone().isoformat(timespec='seconds')))
+    get_db().commit()
+    return jsonify(ok=True),201
 
 @app.cli.command('create-doctor')
 def create_doctor():
@@ -575,12 +794,33 @@ def create_doctor():
     try:
         get_db().execute("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,'doctor')", (name,email,generate_password_hash(password)))
         get_db().commit()
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         raise click.ClickException('An account already uses that email.')
     click.echo('Doctor account created.')
 
 
-if __name__ == '__main__':
-    if not os.path.exists(app.config['DATABASE']):
+def lan_ip():
+    """This computer's address on the local Wi-Fi network."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))  # no data is sent; this just picks the right network card
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+if __name__ == "__main__":
+    import sys
+    if not database_exists():
         init_db()
-    app.run(host='127.0.0.1', port=5000)
+    print(f"  Database: {'MySQL' if using_mysql() else 'SQLite file ' + app.config['DATABASE']}")
+    if "--phone" in sys.argv:
+        # Reachable from other devices on your Wi-Fi. The interactive debugger is turned
+        # off because it would let anyone on the network run code on this computer.
+        print(f"\n  On your phone (same Wi-Fi), open:  http://{lan_ip()}:5000\n")
+        app.run(host="0.0.0.0", port=5000, debug=True, use_debugger=False)
+    else:
+        app.run(debug=True)

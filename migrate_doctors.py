@@ -5,6 +5,15 @@ import os
 
 
 def migrate():
+    from main import using_mysql, connect_db
+    from pathlib import Path
+    if using_mysql():
+        db = connect_db()
+        try:
+            db.executescript(Path(__file__).with_name('doctor_workflow_mysql.sql').read_text())
+        finally:
+            db.close()
+        return
     path = app.config['DATABASE']
     if not os.path.exists(path):
         init_db()
@@ -26,6 +35,10 @@ def migrate():
         db.execute('CREATE TABLE IF NOT EXISTS doctor_links (patient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, doctor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY(patient_id, doctor_id))')
         if db.execute('PRAGMA foreign_key_check').fetchall():
             raise RuntimeError('Foreign key check failed')
+        from pathlib import Path
+        for statement in Path(__file__).with_name('doctor_workflow.sql').read_text().split(';'):
+            if statement.strip():
+                db.execute(statement)
         db.commit()
     except Exception:
         db.rollback()

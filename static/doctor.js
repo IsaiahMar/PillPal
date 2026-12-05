@@ -1,5 +1,5 @@
 let patients = JSON.parse(document.querySelector('#patient-data').textContent);
-const notes = new Map();
+
 const drafts = new Map();
 let selectedId;
 const find = (selector) => document.querySelector(selector);
@@ -18,14 +18,16 @@ function selectPatient(id) {
     const name = document.createElement('strong'); name.textContent = med.name;
     const description = document.createElement('p'); description.textContent = `${med.dose} · ${med.time} · ${med.remaining} pills estimated`;
     const status = document.createElement('span'); status.className = `badge ${med.status === 'Confirmed' ? 'success' : 'warning'}`; status.textContent = med.status;
-    item.append(name, description, status); find('#medications').append(item);
+    const instructions = document.createElement('p'); instructions.textContent = 'Instructions: ' + (med.instructions || 'None entered');
+    item.append(name, description, instructions, status); find('#medications').append(item);
   });
   if (!patient.medications.length) find('#medications').textContent = 'No medications added yet.';
   find('#activity').replaceChildren();
   if (!patient.activity.length) find('#activity').textContent = 'No recorded activity yet.';
   patient.activity.forEach(event => { const li = document.createElement('li'); li.textContent = event; find('#activity').append(li); });
-  find('#note').value = drafts.get(id) ?? notes.get(id) ?? '';
+  find('#note').value = drafts.get(id) ?? '';
   find('#note-status').textContent = '';
+  loadRecords();
 }
 function filterPatients() {
   const query = find('#search').value.trim().toLowerCase();
@@ -45,11 +47,7 @@ find('#patient-list').addEventListener('click', event => {
 });
 find('#search').addEventListener('input', filterPatients);
 find('#status').addEventListener('change', filterPatients);
-find('#save-note').addEventListener('click', () => {
-  notes.set(selectedId, find('#note').value); drafts.set(selectedId, find('#note').value);
-  find('#note-status').textContent = 'Note saved for this session.';
-});
-if (patients.length) selectPatient(patients[0].id);
+
 
 function renderPatients() {
   const list = find('#patient-list');
@@ -79,4 +77,55 @@ function renderPatients() {
     find('.detail').hidden = true;
   }
 }
+
+let recordVersion = 0;
+const followUpDrafts = new Map();
+function currentPatient() { return patients.find(p => p.id === selectedId); }
+function displayTime(value) { return value ? new Date(value).toLocaleString() : ''; }
+async function loadRecords() {
+  const patient = currentPatient(); if (!patient) return;
+  const version = ++recordVersion;
+  find('#saved-notes').replaceChildren(); find('#dose-history').replaceChildren();
+  find('#review-summary').textContent = ''; find('#follow-up').value = '';
+  find('#record-status').textContent = 'Loading records…';
+  try {
+    const response = await fetch(`/doctor/patients/${patient.patient_id}/records?days=${find('#history-days').value}`, {cache:'no-store'});
+    if (!response.ok) throw new Error('Unable to load records. Check your sign-in and patient access.');
+    const data = await response.json(); if (version !== recordVersion) return;
+    find('#record-status').textContent = '';
+    data.history.forEach(row => { const li=document.createElement('li'); li.textContent=`${row.scheduled_date} ${row.scheduled_time} · ${row.name} · Confirmed at ${row.taken_at}`; find('#dose-history').append(li); });
+    if (!data.history.length) find('#dose-history').textContent='No dose confirmations recorded in this period.';
+    data.notes.forEach(note => { const item=document.createElement('article'); item.className='medication'; const body=document.createElement('p'); body.textContent=note.body; const meta=document.createElement('small'); meta.textContent=`${note.author} · ${displayTime(note.created_at)}`; item.append(meta,body); find('#saved-notes').append(item); });
+    if (!data.notes.length) find('#saved-notes').textContent='No saved notes yet.';
+    find('#review-summary').textContent=data.review ? `Last reviewed: ${displayTime(data.review.reviewed_at)}. Follow-up: ${data.review.follow_up || 'Not scheduled'}.` : 'Not reviewed yet.';
+    find('#follow-up').value=followUpDrafts.get(patient.id) ?? data.review?.follow_up ?? '';
+  } catch(error) { if (version===recordVersion) find('#record-status').textContent=error.message; }
+}
+async function saveRecord(kind, values, button, status) {
+  const patient=currentPatient(); if (!patient) return false;
+  button.disabled=true;
+  try {
+    const body=new URLSearchParams({...values, csrf_token:document.querySelector('meta[name="csrf-token"]').content});
+    const response=await fetch(`/doctor/patients/${patient.patient_id}/${kind}`, {method:'POST',body});
+    if (!response.ok) { const data=await response.json().catch(()=>({})); throw new Error(data.error || 'Unable to save. Check your sign-in and patient access.'); }
+    return true;
+  } catch(error) { if (selectedId===patient.id) status.textContent=error.message; return false; }
+  finally { button.disabled=false; }
+}
+find('#history-days').addEventListener('change',loadRecords);
+find('#follow-up').addEventListener('input',()=>followUpDrafts.set(selectedId,find('#follow-up').value));
+find('#save-note').addEventListener('click',async () => {
+  const id=selectedId, body=find('#note').value.trim();
+  if (!body) { find('#note-status').textContent='Enter a note first.'; return; }
+  if (await saveRecord('notes',{body},find('#save-note'),find('#note-status'))) {
+    drafts.delete(id);
+    if(selectedId===id) {find('#note').value=''; find('#note-status').textContent='Note saved.'; await loadRecords();}
+  }
+});
+find('#save-review').addEventListener('click',async () => {
+  const id=selectedId;
+  if(await saveRecord('review',{follow_up:find('#follow-up').value},find('#save-review'),find('#record-status'))) {
+    followUpDrafts.delete(id); if(selectedId===id) await loadRecords();
+  }
+});
 renderPatients();
