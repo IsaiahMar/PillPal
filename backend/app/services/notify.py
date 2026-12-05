@@ -10,6 +10,8 @@ from email.message import EmailMessage
 from xml.sax.saxutils import escape
 
 import httpx
+import phonenumbers
+from phonenumbers import PhoneNumberType
 
 from ..config import Settings
 
@@ -33,19 +35,34 @@ def normalize_phone(raw: str, default_country: str = "1") -> str:
     return number
 
 
-# Premium-rate numbers inside +1 that bill the caller.
-PREMIUM_PREFIXES = ("+1900", "+1976")
+ORDINARY_LINES = {
+    PhoneNumberType.FIXED_LINE, PhoneNumberType.MOBILE, PhoneNumberType.FIXED_LINE_OR_MOBILE,
+}
 
 
 def callable_number(settings: Settings, phone: str) -> bool:
-    """True if PillPal is willing to dial this number at all."""
-    return phone.startswith(tuple(settings.call_country_codes)) and not phone.startswith(PREMIUM_PREFIXES)
+    """True if PillPal is willing to dial this number at all: a valid, ordinary landline or mobile
+    in an allowed region. Checking the "+1" prefix alone isn't enough, because +1 is shared with
+    other countries and includes premium-rate (900) and personal (5XX) numbers that bill the caller.
+    Also switch on Geo Permissions in the Twilio console as a second line of defence."""
+    try:
+        parsed = phonenumbers.parse(phone, None)
+    except phonenumbers.NumberParseException:
+        return False
+    return (
+        phonenumbers.is_valid_number(parsed)
+        and phonenumbers.region_code_for_number(parsed) in settings.call_regions
+        and phonenumbers.number_type(parsed) in ORDINARY_LINES
+    )
 
 
 def plain_name(name: str) -> str:
-    """A person's name made safe to drop into an email: no links, no line breaks."""
-    name = re.sub(r"(https?://|www\.)\S+", "", name, flags=re.I)
-    return re.sub(r"\s+", " ", name).strip()[:60] or "A PillPal user"
+    """A person's name made safe to drop into an email. Only name-like characters survive
+    (letters, spaces, hyphens, apostrophes, and a full stop after an initial or title), so a
+    "name" can't carry a link or a web address to the person being emailed."""
+    kept = "".join(ch if ch.isalpha() or ch in " -'’." else " " for ch in name)
+    kept = re.sub(r"\.(?=\S)", " ", kept)  # "evil.example" -> "evil example"
+    return re.sub(r"\s+", " ", kept).strip()[:60] or "A PillPal user"
 
 
 def call_twiml(message: str) -> str:

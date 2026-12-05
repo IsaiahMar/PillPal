@@ -9,7 +9,7 @@ import secrets
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..config import Settings, get_settings
@@ -112,6 +112,11 @@ def start_verification(
         raise HTTPException(status.HTTP_409_CONFLICT, "Save your phone number first.")
     if phone_verified(db, rs):
         raise HTTPException(status.HTTP_409_CONFLICT, "This number is already verified.")
+    # The same limits as every other call: this endpoint dials the number too.
+    if not notify.callable_number(settings, rs.phone):
+        raise HTTPException(422, "PillPal can't call that number. Use a regular US or Canadian phone number.")
+    if calls_in_last_day(db, patient.id, now) >= settings.max_calls_per_day:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "PillPal has called this number a lot today. Try again tomorrow.")
     recent = db.scalar(
         select(func.count()).select_from(Notification).where(
             Notification.patient_id == patient.id,
@@ -161,13 +166,30 @@ def confirm_verification(
     v = db.get(PhoneVerification, patient.id)
     if rs is None or v is None or v.phone != rs.phone or v.verified_at is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Ask for a new code first.")
-    if v.expires_at <= now or v.attempts >= CODE_ATTEMPTS:
-        raise HTTPException(status.HTTP_410_GONE, "That code has expired. Ask for a new one.")
-    v.attempts += 1
-    ok = hmac.compare_digest(v.code_hash, code_hash(patient.id, body.code))
-    if ok:
-        v.verified_at = now
+    expected = v.code_hash
+    # Use up one attempt in a single UPDATE, so guesses sent at the same moment can't all slip
+    # past the limit. The code is only compared if this request really got an attempt.
+    got_attempt = db.execute(
+        update(PhoneVerification)
+        .where(
+            PhoneVerification.patient_id == patient.id,
+            PhoneVerification.verified_at.is_(None),
+            PhoneVerification.expires_at > now,
+            PhoneVerification.attempts < CODE_ATTEMPTS,
+        )
+        .values(attempts=PhoneVerification.attempts + 1)
+    ).rowcount
     db.commit()
+    if not got_attempt:
+        raise HTTPException(status.HTTP_410_GONE, "That code has expired. Ask for a new one.")
+    ok = hmac.compare_digest(expected, code_hash(patient.id, body.code))
+    if ok:
+        db.execute(
+            update(PhoneVerification)
+            .where(PhoneVerification.patient_id == patient.id, PhoneVerification.phone == rs.phone)
+            .values(verified_at=now)
+        )
+        db.commit()
     if not ok:
         raise HTTPException(422, "That code doesn't match. Check it and try again.")
     return to_out(db, patient, rs, settings)

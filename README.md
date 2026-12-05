@@ -118,8 +118,7 @@ make sure a dose is only announced once) and `care_invites`.
 - **Phone call**: at each dose time PillPal calls the number and a voice says which medicine to take
   (doses at the same time share one call). "Call me now to test" rings straight away.
   The number must be **verified** first: PillPal calls it and reads out a 6-digit code to type in
-  (in simulated mode the code is shown on screen instead). Only `CALL_COUNTRY_CODES` (default `+1`,
-  no premium-rate numbers) can be called, at most `MAX_CALLS_PER_DAY` (30) per patient.
+  (in simulated mode the code is shown on screen instead). Only ordinary landline and mobile numbers in `CALL_REGIONS` (default US and Canada) can be called, at most `MAX_CALLS_PER_DAY` (30) per patient.
 - **Email** to the account's address.
 - **Browser notification** on that device, while PillPal is open in a tab.
 

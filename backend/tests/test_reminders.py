@@ -55,6 +55,10 @@ def test_phone_number_is_normalized_and_validated(client, patient):
     # Only US/Canada numbers by default, and never premium-rate ones.
     assert client.put("/api/reminders", json={"phone": "+44 20 7946 0958"}, headers=patient).status_code == 422
     assert client.put("/api/reminders", json={"phone": "1-900-555-0123"}, headers=patient).status_code == 422
+    # +1 is shared with other countries, and has personal numbers that bill the caller.
+    assert client.put("/api/reminders", json={"phone": "+1 876 555 0123"}, headers=patient).status_code == 422  # Jamaica
+    assert client.put("/api/reminders", json={"phone": "500-555-0123"}, headers=patient).status_code == 422
+    assert client.put("/api/reminders", json={"phone": "604-555-0123"}, headers=patient).json()["phone"] == "+16045550123"  # Canada
 
 
 def test_call_goes_out_once_when_dose_is_due(client, patient, clock, calls):
@@ -210,3 +214,23 @@ def test_caregiver_cannot_use_reminder_settings(client):
     h = as_user("cg-1")
     client.put("/api/me", json={"full_name": "Dana", "role": "caregiver"}, headers=h)
     assert client.get("/api/reminders", headers=h).status_code == 403
+
+
+def test_verification_call_obeys_the_same_limits(client, patient, clock):
+    from app.config import get_settings
+
+    client.put("/api/reminders", json={"phone": "4155550123"}, headers=patient)
+    # The allowed regions were narrowed after the number was saved: it must not be dialled.
+    client.app.dependency_overrides[get_settings] = lambda: Settings(_env_file=None, call_regions=["CA"])
+    assert client.post("/api/reminders/verify", headers=patient).status_code == 422
+    # And the daily cap applies to verification calls too.
+    client.app.dependency_overrides[get_settings] = lambda: Settings(_env_file=None, max_calls_per_day=0)
+    assert client.post("/api/reminders/verify", headers=patient).status_code == 429
+
+
+def test_plain_name():
+    assert notify.plain_name("Dr. Rose O'Neil-Smith") == "Dr. Rose O'Neil-Smith"
+    assert notify.plain_name("José Álvarez") == "José Álvarez"
+    cleaned = notify.plain_name("Prize at evil.example/x?y=1 or bit.ly/abc")
+    assert "." not in cleaned and "/" not in cleaned and "?" not in cleaned
+    assert notify.plain_name("12345 !!!") == "A PillPal user"
