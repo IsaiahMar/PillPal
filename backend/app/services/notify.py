@@ -4,6 +4,9 @@ Both run in "simulated" mode until credentials are set, so the whole reminder fl
 demoed and tested without a Twilio account or mail server. Each function returns
 (status, detail) where status is "sent", "simulated" or "failed"; they never raise.
 """
+import base64
+import hashlib
+import hmac
 import re
 import smtplib
 from email.message import EmailMessage
@@ -65,20 +68,50 @@ def plain_name(name: str) -> str:
     return re.sub(r"\s+", " ", kept).strip()[:60] or "A PillPal user"
 
 
-def call_twiml(message: str) -> str:
-    """The message is spoken twice, in case the first words are lost while picking up."""
-    say = f'<Say voice="alice">{escape(message)}</Say>'
-    return f'<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="1"/>{say}<Pause length="1"/>{say}</Response>'
+def say(text: str) -> str:
+    return f'<Say voice="alice">{escape(text)}</Say>'
 
 
-def place_call(settings: Settings, to: str, message: str) -> tuple[str, str]:
+def twiml(body: str) -> str:
+    return f'<?xml version="1.0" encoding="UTF-8"?><Response>{body}</Response>'
+
+
+def gather(action_url: str, text: str) -> str:
+    """Speak `text` and listen for one key. Twilio posts the key to `action_url`; if nothing is
+    pressed it carries on with whatever follows in the response."""
+    return f'<Gather numDigits="1" timeout="8" method="POST" action="{escape(action_url)}">{say(text)}</Gather>'
+
+
+PRESS_ONE = "Once you have taken it, press 1, and I will mark it as taken for you."
+
+
+def call_twiml(message: str, keypress_url: str | None = None) -> str:
+    """The message is spoken twice, in case the first words are lost while picking up. With a
+    keypress_url the second time round also listens for "1"."""
+    if keypress_url is None:
+        return twiml(f'<Pause length="1"/>{say(message)}<Pause length="1"/>{say(message)}')
+    return twiml(
+        f'<Pause length="1"/>{gather(keypress_url, message + " " + PRESS_ONE)}'
+        f'{gather(keypress_url, "Once more. " + message + " " + PRESS_ONE)}'
+        f'{say("You can also mark it as taken in the PillPal app. Goodbye.")}'
+    )
+
+
+def twilio_signature(auth_token: str, url: str, params: dict[str, str]) -> str:
+    """What Twilio puts in the X-Twilio-Signature header of a request to `url` with these form
+    fields: HMAC-SHA1 of the URL followed by each field name and value, sorted by name."""
+    data = url + "".join(k + params[k] for k in sorted(params))
+    return base64.b64encode(hmac.new(auth_token.encode(), data.encode(), hashlib.sha1).digest()).decode()
+
+
+def place_call(settings: Settings, to: str, message: str, keypress_url: str | None = None) -> tuple[str, str]:
     if not settings.calls_configured:
         return "simulated", "Twilio isn't set up, so no phone rang. The call would say: " + message[:150]
     try:
         r = httpx.post(
             f"{TWILIO_API}/Accounts/{settings.twilio_account_sid}/Calls.json",
             auth=(settings.twilio_account_sid, settings.twilio_auth_token),
-            data={"To": to, "From": settings.twilio_from_number, "Twiml": call_twiml(message)},
+            data={"To": to, "From": settings.twilio_from_number, "Twiml": call_twiml(message, keypress_url)},
             timeout=15,
         )
     except httpx.HTTPError as exc:

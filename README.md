@@ -37,6 +37,29 @@ Open <http://localhost:5173> and sign in with a demo account (password **pillpal
 
 Demo mode is for local use only. It's off unless `DEV_LOGIN=true` is set.
 
+### Phone call reminders with "press 1"
+1. In `backend/.env` set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_FROM_NUMBER` (see `.env.example`).
+   On a Twilio trial account, first add your own number under **Verified Caller IDs**.
+2. To let people press 1 to mark a dose taken, Twilio must be able to reach the API. Start a tunnel
+   (`brew install cloudflared`, then `cloudflared tunnel --url http://localhost:8000`) and set
+   `PUBLIC_API_URL` to the `https://….trycloudflare.com` address it prints. Restart the API.
+3. On **Reminders**, save and verify your number, then use **Call me now**, or add a medicine due in a
+   minute. The call reads the medicine out; press 1 and it shows as taken on **Today**.
+
+Trial accounts play a short Twilio message first and ask you to press a key before PillPal speaks.
+
+### Try it on your phone (camera label scan)
+Phones only allow the camera on `https` pages, so there is a phone mode that serves the app over
+https on your Wi-Fi and passes API calls through to the backend:
+```bash
+cd frontend
+PUBLIC_DEV_LOGIN=true API_PROXY_TARGET=http://localhost:8000 npm run dev:phone -- --ignore-lock
+```
+Open the **Network** address it prints (e.g. `https://192.168.1.20:4321`) on a phone on the same Wi-Fi.
+The certificate is self-signed, so tap through the warning once ("Show details → visit this website"
+on iPhone, "Advanced → Proceed" on Android). `--ignore-lock` lets it run next to a normal `npm run dev`.
+
+
 ### First-time setup
 
 #### 1. Supabase (one person does this, then shares the keys privately with the team)

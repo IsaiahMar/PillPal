@@ -4,7 +4,7 @@ import { api } from '../../lib/api'
 import * as browser from '../../lib/browserReminders'
 import Switch from '../Switch'
 
-const KIND = { due: 'Dose reminder', missed: 'Missed-dose alert', test: 'Test call', invite: 'Caregiver invitation', verify: 'Verification call' }
+const KIND = { due: 'Dose reminder', missed: 'Missed-dose alert', test: 'Test call', invite: 'Caregiver invitation', verify: 'Verification call', pressed: 'Marked taken by phone' }
 const STATUS = {
   sent: { text: 'Sent', dot: 'bg-ok', cls: 'text-ok' },
   simulated: { text: 'Demo only', dot: 'bg-warn-dot', cls: 'text-warn' },
@@ -153,7 +153,9 @@ export default function Reminders() {
           <Row
             icon={PhoneCall}
             title="Phone call"
-            body="Your phone rings at each dose time and a voice tells you which medicine to take."
+            body={data.press_one_live
+              ? 'Your phone rings at each dose time and a voice tells you which medicine to take. Press 1 once you’ve taken it and PillPal marks it as taken.'
+              : 'Your phone rings at each dose time and a voice tells you which medicine to take.'}
             checked={form.call_enabled}
             onChange={(on) => setForm({ ...form, call_enabled: on })}
           >
@@ -251,14 +253,14 @@ export default function Reminders() {
           ) : (
             <ul className="divide-y divide-line">
               {data.recent.map((n) => {
-                const s = STATUS[n.status] ?? STATUS.queued
+                const s = n.kind === 'pressed' ? { text: 'Taken', dot: 'bg-ok', cls: 'text-ok' } : STATUS[n.status] ?? STATUS.queued
                 return (
                   <li key={n.id} className="px-5 py-3">
                     <div className="flex items-baseline justify-between gap-3">
                       <span className="truncate text-sm font-semibold">{KIND[n.kind] ?? n.kind}{n.medication_name && `: ${n.medication_name}`}</span>
                       <span className={`inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold ${s.cls}`}><span className={`dot ${s.dot}`} /> {s.text}</span>
                     </div>
-                    <p className="truncate text-xs text-ink-3">{n.channel === 'call' ? 'Call to' : 'Email to'} {n.recipient} · {when(n.created_at)}</p>
+                    <p className="truncate text-xs text-ink-3">{n.kind === 'pressed' ? 'You pressed 1 on the call' : `${n.channel === 'call' ? 'Call to' : 'Email to'} ${n.recipient}`} · {when(n.created_at)}</p>
                     {n.status === 'failed' && n.detail && <p className="mt-1 text-xs text-bad">{n.detail}</p>}
                   </li>
                 )

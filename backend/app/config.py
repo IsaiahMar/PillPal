@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     call_regions: list[str] = ["US", "CA"]
     # Safety cap on reminder calls to one patient in any 24 hours.
     max_calls_per_day: int = 30
+    # The address Twilio can reach this API at from the internet (a deployed URL, or a tunnel
+    # such as ngrok/cloudflared while developing), e.g. https://abc123.ngrok-free.app
+    # When set, reminder calls say "press 1 once you've taken it" and pressing 1 marks the doses
+    # taken. Leave blank and calls just speak the reminder.
+    public_api_url: str = ""
 
     # Email (any SMTP server). Leave SMTP_HOST blank for simulated mode.
     smtp_host: str = ""
@@ -46,6 +51,10 @@ class Settings(BaseSettings):
     @property
     def calls_configured(self) -> bool:
         return bool(self.twilio_account_sid and self.twilio_auth_token and self.twilio_from_number)
+
+    @property
+    def keypress_configured(self) -> bool:
+        return self.calls_configured and self.public_api_url.startswith("https://")
 
     @property
     def email_configured(self) -> bool:

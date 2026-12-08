@@ -2,13 +2,16 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from . import models  # noqa: F401  (registers tables)
 from .config import get_settings
 from .db import Base, SessionLocal, engine
-from .routers import caregivers, contacts, dev, doctors, doses, medications, profile, reminders
+from .routers import caregivers, contacts, dev, doctors, doses, medications, profile, reminders, voice
 from .services.reminders import run_tick
 from .timeutil import utcnow
 
@@ -57,6 +60,20 @@ def create_app(create_tables: bool = True) -> FastAPI:
         allow_headers=["*"],
     )
 
+    settings = get_settings()
+    if settings.dev_login and settings.public_api_url:
+        # Local demo behind a public tunnel (so Twilio can post keypresses): the demo accounts
+        # must not be reachable from the internet, so tunnelled requests may only use /api/voice/.
+        public_host = urlsplit(settings.public_api_url).netloc.lower()
+
+        @app.middleware("http")
+        async def tunnel_guard(request: Request, call_next):
+            hosts = {request.headers.get("host", "").lower(), request.headers.get("x-forwarded-host", "").lower()}
+            tunnelled = public_host in hosts or "x-forwarded-for" in request.headers or "cf-connecting-ip" in request.headers
+            if tunnelled and not request.url.path.startswith("/api/voice/"):
+                return JSONResponse({"detail": "Not found"}, status_code=404)
+            return await call_next(request)
+
     @app.get("/api/health", tags=["health"])
     def health():
         return {"ok": True}
@@ -69,6 +86,7 @@ def create_app(create_tables: bool = True) -> FastAPI:
         doctors.patient_router,
         doctors.doctor_router,
         reminders.router,
+        voice.router,
         caregivers.patient_router,
         caregivers.care_router,
         dev.router,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, Plus, ScanLine, X } from 'lucide-react'
+import { Camera, ChevronLeft, Flashlight, FlashlightOff, ImageUp, Plus, ScanLine, X } from 'lucide-react'
 import { api } from '../../lib/api'
 import { capsuleFor } from '../../lib/colors'
 import { formatDays, formatTime, joinWords } from '../../lib/format'
@@ -52,13 +52,202 @@ function Preview({ form, colors }) {
   )
 }
 
+const CAMERA_ERRORS = {
+  NotAllowedError: 'Camera access was blocked. Allow the camera in your browser’s site settings, or choose a photo instead.',
+  NotFoundError: 'We couldn’t find a camera on this device. Choose a photo instead.',
+  NotReadableError: 'Another app is using the camera. Close it and try again, or choose a photo instead.',
+}
+
+// A live camera view: full screen on phones, a card on larger screens. Frame the label, take
+// the photo, then use it or retake. Nothing leaves the device here; the photo goes back as a Blob.
+function CameraDialog({ open, onClose, onPhoto, onChooseFile }) {
+  const dialog = useRef(null)
+  const video = useRef(null)
+  const stream = useRef(null)
+  const [shot, setShot] = useState(null) // { blob, url }
+  const [status, setStatus] = useState('starting') // starting | live | error
+  const [message, setMessage] = useState('')
+  const [torch, setTorch] = useState({ supported: false, on: false })
+
+  function stopCamera() {
+    stream.current?.getTracks().forEach((t) => t.stop())
+    stream.current = null
+    setTorch({ supported: false, on: false })
+  }
+
+  async function startCamera() {
+    setStatus('starting')
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMessage(window.isSecureContext
+        ? 'This browser can’t open the camera. Choose a photo instead.'
+        : 'The camera only works on a secure (https) page. Choose a photo instead.')
+      return setStatus('error')
+    }
+    try {
+      stream.current = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        audio: false,
+      })
+      if (!dialog.current?.open) return stopCamera() // closed while we were asking for permission
+      video.current.srcObject = stream.current
+      await video.current.play().catch(() => {})
+      const track = stream.current.getVideoTracks()[0]
+      setTorch({ supported: Boolean(track?.getCapabilities?.().torch), on: false })
+      setStatus('live')
+    } catch (err) {
+      setMessage(CAMERA_ERRORS[err?.name] ?? 'We couldn’t start the camera. Choose a photo instead.')
+      setStatus('error')
+    }
+  }
+
+  async function toggleTorch() {
+    const track = stream.current?.getVideoTracks()[0]
+    if (!track) return
+    const on = !torch.on
+    try {
+      await track.applyConstraints({ advanced: [{ torch: on }] })
+      setTorch({ supported: true, on })
+    } catch {
+      setTorch({ supported: false, on: false })
+    }
+  }
+
+  useEffect(() => {
+    const d = dialog.current
+    if (!open) {
+      if (d.open) d.close()
+      return
+    }
+    d.showModal()
+    startCamera()
+    const root = document.documentElement
+    const overflow = root.style.overflow
+    root.style.overflow = 'hidden' // stop the page behind from scrolling on phones
+    return () => {
+      root.style.overflow = overflow
+      stopCamera()
+    }
+  }, [open])
+
+  useEffect(() => () => shot && URL.revokeObjectURL(shot.url), [shot])
+
+  function takePhoto() {
+    const v = video.current
+    const canvas = document.createElement('canvas')
+    canvas.width = v.videoWidth
+    canvas.height = v.videoHeight
+    canvas.getContext('2d').drawImage(v, 0, 0)
+    canvas.toBlob((blob) => {
+      if (!blob) return
+      stopCamera()
+      setShot({ blob, url: URL.createObjectURL(blob) })
+    }, 'image/jpeg', 0.92)
+  }
+
+  function retake() {
+    setShot(null)
+    startCamera()
+  }
+
+  function close() {
+    stopCamera()
+    setShot(null)
+    onClose()
+  }
+
+  const chooseFile = () => { close(); onChooseFile() }
+  const live = status === 'live'
+
+  return (
+    <dialog ref={dialog} onCancel={(e) => { e.preventDefault(); close() }} aria-labelledby="camera-title"
+      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-black p-0 text-white backdrop:bg-ink/60
+        sm:m-auto sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:w-[min(40rem,calc(100vw-2rem))] sm:rounded-[var(--radius-panel)] sm:border sm:border-line sm:bg-surface sm:text-ink">
+      <div className="flex h-full flex-col sm:h-auto">
+        <div className="flex items-center justify-between gap-4 px-4 pb-2 pt-[max(env(safe-area-inset-top),0.75rem)] sm:border-b sm:border-line sm:px-5 sm:py-3">
+          <h2 id="camera-title" className="panel-title text-white sm:text-ink">{shot ? 'Can you read the label?' : 'Photograph the label'}</h2>
+          <button type="button" className="btn btn-ghost w-11 px-0 text-white hover:bg-white/10 hover:text-white sm:h-9 sm:w-9 sm:text-ink-2 sm:hover:bg-stage sm:hover:text-ink"
+            aria-label="Close camera" onClick={close}><X size={20} /></button>
+        </div>
+
+        <div className="relative min-h-0 flex-1 bg-black sm:mx-5 sm:mt-5 sm:aspect-[4/3] sm:max-h-[55vh] sm:flex-none sm:overflow-hidden sm:rounded-xl">
+          <video ref={video} playsInline muted aria-label="Camera preview" hidden={Boolean(shot)} className="size-full object-cover" />
+          {shot ? (
+            <img src={shot.url} alt="The photo you just took" className="size-full object-contain" />
+          ) : (
+            <>
+              {live && <div aria-hidden className="pointer-events-none absolute inset-x-[6%] top-1/2 h-[45%] -translate-y-1/2 rounded-lg border-2 border-dashed border-white/90 shadow-[0_0_0_1px_rgb(0_0_0/0.35),0_0_0_100vmax_rgb(0_0_0/0.3)]" />}
+              {status === 'starting' && <p role="status" className="absolute inset-0 grid place-items-center text-sm text-white/80">Starting the camera…</p>}
+              {status === 'error' && <p role="alert" className="absolute inset-0 grid place-items-center px-8 text-center text-base text-white sm:text-sm">{message}</p>}
+            </>
+          )}
+        </div>
+
+        <p className="px-5 pt-3 text-center text-sm text-white/80 sm:text-left sm:text-ink-2">
+          {shot ? 'If the words look blurry or cut off, retake it.' : 'Lay the bottle on its side in good light and fit the label inside the box.'}
+        </p>
+
+        <div className="px-5 pb-[max(env(safe-area-inset-bottom),1rem)] pt-4 sm:pb-5">
+          {shot ? (
+            <div className="flex gap-3 sm:justify-end">
+              <button type="button" className="btn btn-secondary btn-lg flex-1 sm:h-11 sm:flex-none sm:px-5 sm:text-sm" onClick={retake}>Retake</button>
+              <button type="button" className="btn btn-primary btn-lg flex-1 sm:h-11 sm:flex-none sm:px-5 sm:text-sm" onClick={() => { const b = shot.blob; close(); onPhoto(b) }}>Use this photo</button>
+            </div>
+          ) : (
+            <>
+              {/* Phones: thumb-sized shutter in the middle, photo library on the left, flashlight on the right. */}
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center sm:hidden">
+                <button type="button" onClick={chooseFile} aria-label="Choose a photo instead"
+                  className="grid size-12 place-items-center justify-self-start rounded-full bg-white/15 text-white active:bg-white/25"><ImageUp size={22} /></button>
+                <button type="button" onClick={takePhoto} disabled={!live} aria-label="Take photo"
+                  className="grid size-[4.5rem] place-items-center rounded-full border-4 border-white disabled:opacity-40">
+                  <span className="size-14 rounded-full bg-white transition-transform active:scale-90" />
+                </button>
+                {torch.supported ? (
+                  <button type="button" onClick={toggleTorch} aria-label={torch.on ? 'Turn flashlight off' : 'Turn flashlight on'} aria-pressed={torch.on}
+                    className={`grid size-12 place-items-center justify-self-end rounded-full ${torch.on ? 'bg-white text-ink' : 'bg-white/15 text-white'}`}>
+                    {torch.on ? <Flashlight size={22} /> : <FlashlightOff size={22} />}
+                  </button>
+                ) : <span />}
+              </div>
+              {/* Larger screens */}
+              <div className="hidden flex-wrap justify-end gap-3 sm:flex">
+                <button type="button" className="btn btn-secondary" onClick={chooseFile}>Choose a photo instead</button>
+                <button type="button" className="btn btn-primary" disabled={!live} onClick={takePhoto}><Camera size={18} /> Take photo</button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </dialog>
+  )
+}
+
 const FIELD_NAMES = { name: 'name', dose: 'strength', instructions: 'instructions', pills_remaining: 'pill count', pills_per_dose: 'pills each time', times: 'times' }
+
+// Phone photos can be 12+ megapixels, which makes reading slow and can run a phone out of memory.
+// Scale down to at most 2000px on the long side (enough for label text) and apply the photo's rotation.
+async function shrink(file, max = 2000) {
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
+    const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height))
+    if (scale === 1) { bitmap.close(); return file }
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(bitmap.width * scale)
+    canvas.height = Math.round(bitmap.height * scale)
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    bitmap.close()
+    return await new Promise((resolve) => canvas.toBlob((b) => resolve(b ?? file), 'image/jpeg', 0.9))
+  } catch {
+    return file // e.g. HEIC on a browser that can't decode it: let the reader try the original
+  }
+}
 
 // Reads a photo of a prescription label and pre-fills the form. The photo is read on this device
 // (it is never uploaded); only the text that was found is sent to PillPal to be sorted into fields.
 function LabelScan({ onDraft }) {
   const input = useRef(null)
   const [state, setState] = useState({ step: 'idle' })
+  const [cameraOpen, setCameraOpen] = useState(false)
 
   async function scan(file) {
     if (!file) return
@@ -68,7 +257,7 @@ function LabelScan({ onDraft }) {
       const worker = await createWorker('eng', 1, {
         logger: (m) => m.status === 'recognizing text' && setState({ step: 'reading', progress: m.progress }),
       })
-      const { data } = await worker.recognize(file)
+      const { data } = await worker.recognize(await shrink(file))
       await worker.terminate()
       const draft = await api('/api/medications/parse-label', { method: 'POST', body: { text: data.text.slice(0, 6000) } })
       if (draft.found.length === 0) return setState({ step: 'nothing' })
@@ -90,11 +279,18 @@ function LabelScan({ onDraft }) {
           <h2 id="scan-title" className="panel-title">Have the bottle? Scan the label</h2>
           <p className="text-sm text-ink-2">Take a clear photo of the pharmacy label and we’ll fill in what we can read.</p>
         </div>
-        <input ref={input} type="file" accept="image/*" capture="environment" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(e) => scan(e.target.files?.[0])} />
-        <button type="button" className="btn btn-secondary" disabled={reading} onClick={() => input.current?.click()}>
-          {reading ? `Reading… ${Math.round((state.progress ?? 0) * 100)}%` : state.step === 'idle' ? 'Scan a label' : 'Scan another photo'}
-        </button>
+        <input ref={input} type="file" accept="image/*" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(e) => scan(e.target.files?.[0])} />
+        <div className="grid w-full gap-2 sm:flex sm:w-auto">
+          <button type="button" className="btn btn-primary" disabled={reading} onClick={() => setCameraOpen(true)}>
+            <Camera size={18} />
+            {reading ? `Reading… ${Math.round((state.progress ?? 0) * 100)}%` : state.step === 'idle' ? 'Open camera' : 'Take another photo'}
+          </button>
+          <button type="button" className="btn btn-secondary" disabled={reading} onClick={() => input.current?.click()}>
+            <ImageUp size={18} /> Choose a photo
+          </button>
+        </div>
       </div>
+      <CameraDialog open={cameraOpen} onClose={() => setCameraOpen(false)} onPhoto={scan} onChooseFile={() => input.current?.click()} />
       <div aria-live="polite" className="empty:hidden">
         {state.step === 'done' && (
           <p className="notice notice-warn">

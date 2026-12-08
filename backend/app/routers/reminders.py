@@ -21,6 +21,7 @@ from ..schemas import (
 )
 from ..services import notify
 from ..services.reminders import calls_in_last_day, first_name, phone_verified
+from .voice import new_keypress_url
 
 router = APIRouter(prefix="/api/reminders", tags=["reminders"])
 
@@ -53,6 +54,7 @@ def to_out(db: Session, patient: Profile, rs: ReminderSettings | None, settings:
         email_enabled=bool(rs and rs.email_enabled),
         email=patient.email,
         calls_live=settings.calls_configured,
+        press_one_live=settings.keypress_configured,
         email_live=settings.email_configured,
         recent=[note_out(n, med_name) for n, med_name in rows],
     )
@@ -220,9 +222,15 @@ def test_call(
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "PillPal has called this number a lot today. Try again tomorrow.")
     message = (
         f"Hello {first_name(patient)}. This is a test call from PillPal. "
-        "When it is time to take your medicine, we will call this number and tell you which one. Goodbye."
+        "When it is time to take your medicine, we will call this number and tell you which one."
     )
-    result, detail = notify.place_call(settings, rs.phone, message)
+    keypress_url = None
+    if settings.keypress_configured:
+        # Let them try pressing 1; a test call has no doses, so nothing is marked.
+        keypress_url = new_keypress_url(db, settings, patient.id, [], now)
+    else:
+        message += " Goodbye."
+    result, detail = notify.place_call(settings, rs.phone, message, keypress_url=keypress_url)
     n = Notification(
         patient_id=patient.id, kind="test", channel="call", recipient=rs.phone,
         status=result, detail=detail[:255], created_at=now,

@@ -163,6 +163,7 @@ class ReminderSettingsOut(BaseModel):
     email_enabled: bool
     email: str
     calls_live: bool  # False = simulated mode (no Twilio credentials on the server)
+    press_one_live: bool = False  # calls ask "press 1 once you've taken it"
     email_live: bool
     recent: list[NotificationOut]
 

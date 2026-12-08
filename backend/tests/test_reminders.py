@@ -37,8 +37,14 @@ def save_and_verify(client, patient, calls=None):
 @pytest.fixture
 def calls(monkeypatch):
     """Capture outgoing calls and emails instead of sending them."""
-    sent = {"call": [], "email": []}
-    monkeypatch.setattr(notify, "place_call", lambda s, to, msg: (sent["call"].append((to, msg)), ("sent", "ok"))[1])
+    sent = {"call": [], "email": [], "keypress": []}
+
+    def fake_call(s, to, msg, keypress_url=None):
+        sent["call"].append((to, msg))
+        sent["keypress"].append(keypress_url)
+        return "sent", "ok"
+
+    monkeypatch.setattr(notify, "place_call", fake_call)
     monkeypatch.setattr(notify, "send_email", lambda s, to, subj, body: (sent["email"].append((to, subj, body)), ("sent", "ok"))[1])
     return sent
 
@@ -234,3 +240,134 @@ def test_plain_name():
     cleaned = notify.plain_name("Prize at evil.example/x?y=1 or bit.ly/abc")
     assert "." not in cleaned and "/" not in cleaned and "?" not in cleaned
     assert notify.plain_name("12345 !!!") == "A PillPal user"
+
+
+# --- Press 1 on a reminder call to mark the doses taken ---------------------------------------
+
+LIVE = Settings(
+    _env_file=None, twilio_account_sid="AC123", twilio_auth_token="tok", twilio_from_number="+15550001111",
+    public_api_url="https://pillpal-test.example",
+)
+
+
+def twilio_post(client, url, digits="1", token="tok", signature=None):
+    """Post a keypress the way Twilio does: form fields, signed with the auth token."""
+    params = {"CallSid": "CA1", "Digits": digits, "To": "+14155550123"}
+    sig = signature if signature is not None else notify.twilio_signature(token, url, params)
+    path = url.removeprefix(LIVE.public_api_url)
+    return client.post(path, data=params, headers={"X-Twilio-Signature": sig})
+
+
+def due_call_with_keypress(client, patient, clock, calls):
+    from app.config import get_settings
+
+    client.app.dependency_overrides[get_settings] = lambda: LIVE
+    save_and_verify(client, patient, calls)
+    client.post("/api/medications", json=MED, headers=patient)
+    client.post("/api/medications", json={**MED, "name": "Metformin", "dose": "500 mg", "pills_per_dose": 2}, headers=patient)
+    clock.now += timedelta(minutes=31)  # 9:01 AM
+    assert run_tick(session(client), clock.now, LIVE)["reminders"] == 1
+    url = calls["keypress"][-1]
+    assert url.startswith("https://pillpal-test.example/api/voice/keypress?t=")
+    assert "mark it as taken in PillPal" not in calls["call"][-1][1]  # the call asks for 1 instead
+    return url
+
+
+def todays_statuses(client, patient):
+    return {d["medication_name"]: d["status"] for d in client.get("/api/today", headers=patient).json()["doses"]}
+
+
+def test_pressing_1_marks_the_doses_taken(client, patient, clock, calls):
+    url = due_call_with_keypress(client, patient, clock, calls)
+    r = twilio_post(client, url, "1")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/xml")
+    assert "marked your Lisinopril and Metformin as taken" in r.text
+    assert set(todays_statuses(client, patient).values()) == {"taken"}
+    meds = {m["name"]: m["pills_remaining"] for m in client.get("/api/medications", headers=patient).json()}
+    assert meds == {"Lisinopril": 29, "Metformin": 28}
+    log = client.get("/api/reminders", headers=patient).json()["recent"]
+    assert {n["medication_name"] for n in log if n["kind"] == "pressed"} == {"Lisinopril", "Metformin"}
+
+    # The link works once: a replay changes nothing.
+    again = twilio_post(client, url, "1")
+    assert "ended" in again.text
+    meds = {m["name"]: m["pills_remaining"] for m in client.get("/api/medications", headers=patient).json()}
+    assert meds == {"Lisinopril": 29, "Metformin": 28}
+
+
+def test_other_keys_ask_again_and_change_nothing(client, patient, clock, calls):
+    url = due_call_with_keypress(client, patient, clock, calls)
+    r = twilio_post(client, url, "2")
+    assert r.status_code == 200 and "<Gather" in r.text and "press 1" in r.text
+    assert "taken" not in set(todays_statuses(client, patient).values())
+    assert "marked your" in twilio_post(client, url, "1").text  # still usable afterwards
+
+
+def test_keypress_needs_twilios_signature_and_a_live_token(client, patient, clock, calls):
+    url = due_call_with_keypress(client, patient, clock, calls)
+    assert twilio_post(client, url, signature="forged").status_code == 403
+    assert twilio_post(client, url, token="wrong-auth-token").status_code == 403
+    # A correctly signed request for a made-up token does nothing.
+    fake = url.split("?t=")[0] + "?t=made-up"
+    assert "ended" in twilio_post(client, fake).text
+    # Tokens expire.
+    clock.now += timedelta(hours=3)
+    assert "ended" in twilio_post(client, url).text
+    assert "taken" not in set(todays_statuses(client, patient).values())
+
+
+def test_keypress_is_off_without_a_public_url(client, patient, clock, calls):
+    from app.config import get_settings
+
+    no_url = Settings(_env_file=None, twilio_account_sid="AC123", twilio_auth_token="tok", twilio_from_number="+15550001111")
+    client.app.dependency_overrides[get_settings] = lambda: no_url
+    save_and_verify(client, patient, calls)
+    client.post("/api/medications", json=MED, headers=patient)
+    clock.now += timedelta(minutes=31)
+    run_tick(session(client), clock.now, no_url)
+    assert calls["keypress"][-1] is None and "mark it as taken in PillPal" in calls["call"][-1][1]
+    assert client.post("/api/voice/keypress?t=x", data={"Digits": "1"}).status_code == 404
+
+
+def test_test_call_offers_press_1_without_marking_anything(client, patient, clock, calls):
+    from app.config import get_settings
+
+    client.app.dependency_overrides[get_settings] = lambda: LIVE
+    save_and_verify(client, patient, calls)
+    assert client.get("/api/reminders", headers=patient).json()["press_one_live"] is True
+    clock.now += timedelta(seconds=61)
+    assert client.post("/api/reminders/test-call", headers=patient).status_code == 200
+    r = twilio_post(client, calls["keypress"][-1], "1")
+    assert "That's all you need to do" in r.text
+
+
+def test_call_twiml_listens_for_a_key():
+    xml = notify.call_twiml("Take <one>", "https://x.example/api/voice/keypress?t=a&b")
+    assert xml.count("<Gather") == 2 and 'action="https://x.example/api/voice/keypress?t=a&amp;b"' in xml
+    assert "Take &lt;one&gt;" in xml and "press 1" in xml
+
+
+def test_tunnel_only_exposes_the_voice_endpoint(monkeypatch):
+    """Demo mode behind a tunnel: the internet can reach the keypress endpoint and nothing else."""
+    from fastapi.testclient import TestClient
+
+    from app import config, main
+    from app.db import get_db
+
+    original_get_settings = config.get_settings
+    tunnel = Settings(
+        _env_file=None, dev_login=True, public_api_url="https://pp.example",
+        twilio_account_sid="AC123", twilio_auth_token="tok", twilio_from_number="+15550001111",
+    )
+    monkeypatch.setattr(config, "get_settings", lambda: tunnel)
+    monkeypatch.setattr(main, "get_settings", config.get_settings)
+    app = main.create_app(create_tables=False)
+    app.dependency_overrides[original_get_settings] = lambda: tunnel
+    app.dependency_overrides[get_db] = lambda: iter([None])  # never reached: the signature check fails first
+    c = TestClient(app)
+    assert c.get("/api/health").status_code == 200  # local
+    assert c.get("/api/health", headers={"Host": "pp.example"}).status_code == 404
+    assert c.get("/api/health", headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 404
+    assert c.post("/api/dev/login", json={}, headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 404
+    # Gets past the guard to the endpoint, which then rejects the unsigned request.
+    assert c.post("/api/voice/keypress?t=x", headers={"Host": "pp.example"}).status_code == 403

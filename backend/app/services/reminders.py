@@ -16,6 +16,7 @@ from ..models import CareLink, DoseEvent, Medication, Notification, PhoneVerific
 from ..timeutil import friendly_time
 from . import notify
 from .doses import ensure_today_events
+from ..routers.voice import new_keypress_url
 
 log = logging.getLogger("pillpal.reminders")
 
@@ -69,13 +70,14 @@ def describe(med: Medication) -> str:
     return f"{med.name}, {med.dose}, {pills}"
 
 
-def call_message(patient: Profile, time_label: str, meds: list[Medication]) -> str:
+def call_message(patient: Profile, time_label: str, meds: list[Medication], press_one: bool = False) -> str:
     items = ". ".join(describe(m) for m in meds)
-    return (
+    message = (
         f"Hello {first_name(patient)}. This is PillPal with a medicine reminder. "
-        f"It is time for your {time_label} medicine. {items}. "
-        "After you take it, please mark it as taken in PillPal. Goodbye."
+        f"It is time for your {time_label} medicine. {items}."
     )
+    # With press-one the call itself goes on to ask for the key (notify.call_twiml).
+    return message if press_one else message + " After you take it, please mark it as taken in PillPal. Goodbye."
 
 
 def email_body(patient: Profile, time_label: str, meds: list[Medication], settings: Settings) -> str:
@@ -127,7 +129,14 @@ def send_due_reminders(
                 continue
             label = friendly_time(when.astimezone(tz).time())
             if channel == "call":
-                status, detail = notify.place_call(settings, recipient, call_message(patient, label, meds))
+                press_one = settings.keypress_configured
+                keypress_url = None
+                if press_one:
+                    keypress_url = new_keypress_url(db, settings, patient.id, [n.dose_event_id for n in claimed], now)
+                    db.commit()
+                status, detail = notify.place_call(
+                    settings, recipient, call_message(patient, label, meds, press_one), keypress_url=keypress_url
+                )
             else:
                 status, detail = notify.send_email(
                     settings, recipient, f"PillPal: time for your {label} medicine", email_body(patient, label, meds, settings)
