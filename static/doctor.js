@@ -19,7 +19,14 @@ function selectPatient(id) {
     const description = document.createElement('p'); description.textContent = `${med.dose} · ${med.time} · ${med.remaining} pills estimated`;
     const status = document.createElement('span'); status.className = `badge ${med.status === 'Confirmed' ? 'success' : 'warning'}`; status.textContent = med.status;
     const instructions = document.createElement('p'); instructions.textContent = 'Instructions: ' + (med.instructions || 'None entered');
-    item.append(name, description, instructions, status); find('#medications').append(item);
+    if (med.photo_url) {
+      const photo = document.createElement('img'); photo.className = 'pill-photo';
+      photo.src = med.photo_url; photo.alt = `Patient's photo of the ${med.name} pill`; photo.loading = 'lazy';
+      item.append(photo);
+    }
+    item.append(name, description);
+    if (med.imprint) { const imprint = document.createElement('p'); imprint.textContent = `Pill imprint: ${med.imprint}`; item.append(imprint); }
+    item.append(instructions, status); find('#medications').append(item);
   });
   if (!patient.medications.length) find('#medications').textContent = 'No medications added yet.';
   find('#activity').replaceChildren();

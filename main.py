@@ -18,6 +18,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 import db as database
 from db import IntegrityError
+from drugdata.labelcheck import check_label
 from drugdata.lookup import search as search_drugs
 from ml.predict import predict_today
 
@@ -36,7 +37,14 @@ app.config.update(
     DATABASE=os.environ.get("PILLPAL_DB", os.path.join(BASE_DIR, "instance", "pillpal.db")),
     # mysql://user:password@host:3306/dbname to use MySQL instead (set it in .env).
     DATABASE_URL=os.environ.get("DATABASE_URL") or None,
+    # Reference photos of each pill. Kept out of static/ so only allowed people can see them.
+    PHOTO_DIR=os.environ.get("PILLPAL_PHOTO_DIR", os.path.join(BASE_DIR, "instance", "pill_photos")),
+    # Largest upload accepted (phone photos are usually 2-6 MB).
+    MAX_CONTENT_LENGTH=15 * 1024 * 1024,
 )
+
+PHOTO_MAX_SIDE = 1000        # pixels; saved photos are shrunk to this size
+MAX_IMPRINT_LENGTH = 40
 
 # A dose counts as "missed" this many minutes after its scheduled time.
 MISSED_AFTER_MINUTES = 60
@@ -65,7 +73,22 @@ def database_exists():
 def get_db():
     if "db" not in g:
         g.db = connect_db()
+        upgrade_db_once(g.db)
     return g.db
+
+
+_upgraded = set()
+
+
+def upgrade_db_once(db):
+    """Add columns that are newer than the database (e.g. pill photos), once per database."""
+    key = app.config.get("DATABASE_URL") or app.config["DATABASE"]
+    if key in _upgraded:
+        return
+    added = database.add_missing_columns(db)
+    if added:
+        app.logger.warning("Upgraded the database: added %s", ", ".join(added))
+    _upgraded.add(key)
 
 
 @app.teardown_appcontext
@@ -81,6 +104,7 @@ def init_db():
     with open(database.schema_path(app.config.get("DATABASE_URL")), encoding="utf-8") as f:
         db.executescript(f.read())
     db.close()
+    _upgraded.discard(app.config.get("DATABASE_URL") or app.config["DATABASE"])
 
 
 @app.cli.command("init-db")
@@ -133,6 +157,12 @@ def time12(hhmm):
     return datetime.strptime(hhmm, "%H:%M").strftime("%I:%M %p").lstrip("0")
 
 
+@app.template_global()
+def pill_photo_url(med_id, filename):
+    """URL of a medication's photo. Changes when the photo does, so browsers don't show an old one."""
+    return url_for("pill_photo", med_id=med_id, v=filename[:8]) if filename else None
+
+
 @app.template_filter("clock")
 def clock(iso_ts):
     return datetime.fromisoformat(iso_ts).strftime("%I:%M %p").lstrip("0")
@@ -144,7 +174,7 @@ def todays_schedule(user_id):
     now = datetime.now()
     rows = get_db().execute(
         """
-        SELECT m.id AS med_id, m.name, m.dose, m.instructions, m.pills_per_dose,
+        SELECT m.id AS med_id, m.name, m.dose, m.instructions, m.pills_per_dose, m.pill_photo, m.imprint,
                m.pills_remaining, t.time_of_day, l.taken_at
         FROM medications m
         JOIN med_times t ON t.medication_id = m.id
@@ -234,8 +264,11 @@ def read_medication_form():
         "name": f.get("name", "").strip(),
         "dose": f.get("dose", "").strip(),
         "instructions": f.get("instructions", "").strip(),
+        "imprint": " ".join(f.get("imprint", "").split()).upper(),
         "times": sorted({t for t in f.getlist("times") if t.strip()}),
     }
+    if len(data["imprint"]) > MAX_IMPRINT_LENGTH:
+        errors.append(f"The pill imprint can be at most {MAX_IMPRINT_LENGTH} characters.")
     if not data["name"]:
         errors.append("Please enter the medication name.")
     if not data["dose"]:
@@ -252,6 +285,81 @@ def read_medication_form():
         except ValueError:
             errors.append(f"{label} must be a whole number.")
     return data, errors
+
+
+# --------------------------------------------------------- pill photos
+
+class PhotoError(ValueError):
+    pass
+
+
+def read_pill_photo():
+    """The uploaded pill photo as clean JPEG bytes, or None if no photo was chosen.
+
+    The image is decoded and saved again with Pillow, which checks it really is a picture,
+    turns it the right way up, shrinks it, and drops hidden data such as GPS location."""
+    upload = request.files.get("pill_photo")
+    if upload is None or not upload.filename:
+        return None
+    from io import BytesIO
+
+    from PIL import Image, ImageOps, UnidentifiedImageError
+    try:
+        with Image.open(upload.stream) as img:
+            if img.width * img.height > 50_000_000:
+                raise PhotoError("That photo is too large. Please take a new one.")
+            img = ImageOps.exif_transpose(img).convert("RGB")
+            img.thumbnail((PHOTO_MAX_SIDE, PHOTO_MAX_SIDE))
+            out = BytesIO()
+            img.save(out, "JPEG", quality=85)       # no EXIF is written
+            return out.getvalue()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        raise PhotoError("That file isn't a photo we can read. Please choose a JPG or PNG picture.")
+
+
+def photo_path(filename):
+    return os.path.join(app.config["PHOTO_DIR"], filename)
+
+
+def save_pill_photo(med_id, jpeg_bytes, old_filename=None):
+    """Store a new photo for a medication and delete the one it replaces."""
+    os.makedirs(app.config["PHOTO_DIR"], exist_ok=True)
+    filename = f"{secrets.token_hex(16)}.jpg"
+    with open(photo_path(filename), "wb") as f:
+        f.write(jpeg_bytes)
+    get_db().execute("UPDATE medications SET pill_photo = ? WHERE id = ?", (filename, med_id))
+    delete_photo_file(old_filename)
+    return filename
+
+
+def delete_photo_file(filename):
+    if filename and re.fullmatch(r"[0-9a-f]{32}\.jpg", filename):
+        try:
+            os.remove(photo_path(filename))
+        except FileNotFoundError:
+            pass
+
+
+def can_view_patient(patient_id):
+    """The patient themself, a linked caregiver, or a linked doctor."""
+    if g.user is None:
+        return False
+    if g.user["id"] == patient_id:
+        return True
+    db = get_db()
+    if g.user["role"] == "caregiver":
+        return db.execute("SELECT 1 FROM caregiver_links WHERE caregiver_id = ? AND patient_id = ?",
+                          (g.user["id"], patient_id)).fetchone() is not None
+    if g.user["role"] == "doctor":
+        return db.execute("SELECT 1 FROM doctor_links WHERE doctor_id = ? AND patient_id = ?",
+                          (g.user["id"], patient_id)).fetchone() is not None
+    return False
+
+
+@app.errorhandler(413)
+def upload_too_large(_err):
+    flash("That photo is too large (over 15 MB). Please take a new one or choose a smaller picture.", "error")
+    return redirect(request.referrer or url_for("dashboard"))
 
 
 # ------------------------------------------------------- mobile app (PWA)
@@ -369,6 +477,46 @@ def view_patient(patient_id):
 
 # --- medications
 
+# --- pill bottle check (photo of the label, read on the phone)
+
+def meds_for_label_check(user_id):
+    return [{"id": m["id"], "name": m["name"], "dose": m["dose"],
+             "times": [time12(t) for t in m["times"]],
+             "photo_url": pill_photo_url(m["id"], m["pill_photo"]), "imprint": m["imprint"]}
+            for m in medications_with_supply(user_id)]
+
+
+@app.get("/check")
+@login_required(role="patient")
+def check_bottle():
+    """Take a photo of a pill bottle label to make sure it's the right medication.
+    With ?med_id=&time= it checks against that dose; without, against all medications."""
+    expected, time_of_day, already_taken = None, request.args.get("time", ""), False
+    med_id = request.args.get("med_id", type=int)
+    if med_id:
+        expected = next((m for m in meds_for_label_check(g.user["id"]) if m["id"] == med_id), None)
+        if expected is None:
+            abort(404)
+        if not TIME_RE.match(time_of_day):
+            time_of_day = ""
+        if time_of_day:
+            already_taken = get_db().execute(
+                "SELECT 1 FROM dose_logs WHERE medication_id = ? AND scheduled_date = ? AND scheduled_time = ?",
+                (med_id, date.today().isoformat(), time_of_day)).fetchone() is not None
+    return render_template("check_label.html", expected=expected, time_of_day=time_of_day,
+                           already_taken=already_taken)
+
+
+@app.post("/api/check-label")
+@login_required(role="patient")
+def check_label_api():
+    """Compare the text read from a label photo with the patient's medications.
+    Only the text is sent here; the photo stays on the phone."""
+    text = request.form.get("text", "")[:5000]
+    expected_id = request.form.get("med_id", type=int)
+    return jsonify(check_label(text, meds_for_label_check(g.user["id"]), expected_id))
+
+
 @app.get("/api/drugs")
 @login_required(role="patient")
 def drug_suggestions():
@@ -381,16 +529,21 @@ def drug_suggestions():
 def add_medication():
     if request.method == "POST":
         data, errors = read_medication_form()
+        photo = read_photo_or_error(errors)
         if not errors:
             db = get_db()
             cur = db.execute(
-                """INSERT INTO medications (user_id, name, dose, pills_per_dose, pills_remaining, instructions)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO medications (user_id, name, dose, pills_per_dose, pills_remaining,
+                                            instructions, imprint)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 (g.user["id"], data["name"], data["dose"], data["pills_per_dose"],
-                 data["pills_remaining"], data["instructions"]),
+                 data["pills_remaining"], data["instructions"], data["imprint"]),
             )
+            med_id = cur.lastrowid
             db.executemany("INSERT INTO med_times (medication_id, time_of_day) VALUES (?, ?)",
-                           [(cur.lastrowid, t) for t in data["times"]])
+                           [(med_id, t) for t in data["times"]])
+            if photo:
+                save_pill_photo(med_id, photo)
             db.commit()
             flash(f"{data['name']} was added.", "success")
             return redirect(url_for("dashboard"))
@@ -407,27 +560,56 @@ def edit_medication(med_id):
     db = get_db()
     if request.method == "POST":
         data, errors = read_medication_form()
+        photo = read_photo_or_error(errors)
         if not errors:
             db.execute(
                 """UPDATE medications SET name = ?, dose = ?, pills_per_dose = ?,
-                   pills_remaining = ?, instructions = ? WHERE id = ?""",
+                   pills_remaining = ?, instructions = ?, imprint = ? WHERE id = ?""",
                 (data["name"], data["dose"], data["pills_per_dose"], data["pills_remaining"],
-                 data["instructions"], med_id),
+                 data["instructions"], data["imprint"], med_id),
             )
             db.execute("DELETE FROM med_times WHERE medication_id = ?", (med_id,))
             db.executemany("INSERT INTO med_times (medication_id, time_of_day) VALUES (?, ?)",
                            [(med_id, t) for t in data["times"]])
+            if photo:
+                save_pill_photo(med_id, photo, old_filename=med["pill_photo"])
+            elif request.form.get("remove_photo") and med["pill_photo"]:
+                db.execute("UPDATE medications SET pill_photo = NULL WHERE id = ?", (med_id,))
+                delete_photo_file(med["pill_photo"])
             db.commit()
             flash(f"{data['name']} was updated.", "success")
             return redirect(url_for("dashboard"))
         for e in errors:
             flash(e, "error")
-        return render_template("medication_form.html", med={**data, "id": med_id},
+        return render_template("medication_form.html",
+                               med={**data, "id": med_id, "pill_photo": med["pill_photo"]},
                                max_times=MAX_TIMES_PER_DAY)
     times = [r["time_of_day"] for r in db.execute(
         "SELECT time_of_day FROM med_times WHERE medication_id = ? ORDER BY time_of_day", (med_id,))]
     return render_template("medication_form.html", med={**dict(med), "times": times},
                            max_times=MAX_TIMES_PER_DAY)
+
+
+def read_photo_or_error(errors):
+    try:
+        return read_pill_photo()
+    except PhotoError as e:
+        errors.append(str(e))
+        return None
+
+
+@app.get("/medications/<int:med_id>/photo")
+@login_required()
+def pill_photo(med_id):
+    """A medication's reference photo, for the patient and the people they've linked."""
+    med = get_db().execute("SELECT user_id, pill_photo FROM medications WHERE id = ?",
+                           (med_id,)).fetchone()
+    if med is None or not med["pill_photo"] or not can_view_patient(med["user_id"]):
+        abort(404)
+    response = send_from_directory(app.config["PHOTO_DIR"], med["pill_photo"], mimetype="image/jpeg")
+    response.headers["Cache-Control"] = "private, max-age=3600"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @app.post("/medications/<int:med_id>/delete")
@@ -621,7 +803,7 @@ def doctor_dashboard():
             initials=''.join(part[0] for part in user['name'].split()[:2]),
             status='Needs review' if overdue else ('Up to date' if doses else 'No schedule'),
             confirmed=confirmed, scheduled=len(doses),
-            medications=[dict(name=m['name'], dose=m['dose'], time=', '.join(m['times']), remaining=m['pills_remaining'], status='Active', instructions=m['instructions']) for m in medications],
+            medications=[dict(name=m['name'], dose=m['dose'], time=', '.join(m['times']), remaining=m['pills_remaining'], status='Active', instructions=m['instructions'], photo_url=pill_photo_url(m['id'], m['pill_photo']), imprint=m['imprint']) for m in medications],
             activity=[f"{d['time_of_day']} · {d['name']} · {'Confirmed' if d['status']=='taken' else d['status'].capitalize()}" for d in doses]))
     return render_template('doctor.html', patients=patients, today=date.today().isoformat(),
         confirmed=sum(p['confirmed'] for p in patients), scheduled=sum(p['scheduled'] for p in patients),
