@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from ..config import Settings, get_settings
 from ..db import get_db
@@ -251,8 +251,9 @@ def demo_call(
     settings: Settings = Depends(get_settings),
 ):
     """Place a real reminder call right now, without waiting for the dose time: it names the
-    patient's next medicines today and, when press-1 is on, pressing 1 marks them taken. Made
-    for showing PillPal to someone. The same rules as every other call apply."""
+    patient's next medicines today and, when press-1 is on, pressing 1 marks them taken. If
+    nothing is left today it reads out the first dose of the day. Made for showing PillPal to
+    someone. The same rules as every other call apply."""
     rs = db.get(ReminderSettings, patient.id)
     if rs is None or not rs.phone:
         raise HTTPException(status.HTTP_409_CONFLICT, "Save your phone number first.")
@@ -277,17 +278,31 @@ def demo_call(
         (e for e in ensure_today_events(db, patient, now) if e.status == "pending" and e.scheduled_for > missed_before),
         key=lambda e: (e.scheduled_for, e.medication_id),
     )
-    if not waiting:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "There's no medicine left to take today, so there's nothing to remind you about. Add a medicine with a time later today.",
+    tz = ZoneInfo(patient.timezone)
+    if waiting:
+        group = [e for e in waiting if e.scheduled_for == waiting[0].scheduled_for]
+        meds, dose_ids = [e.medication for e in group], [e.id for e in group]
+        when = group[0].scheduled_for.astimezone(tz).time()
+    else:
+        # Nothing left today (a late-evening demo): read out the first dose of the day instead.
+        # No dose is attached, so pressing 1 is only a walk-through and marks nothing.
+        slots = sorted(
+            ((st.time_of_day, m.id, m) for m in db.scalars(
+                select(Medication)
+                .where(Medication.patient_id == patient.id, Medication.active.is_(True))
+                .options(joinedload(Medication.schedule_times))
+            ).unique() for st in m.schedule_times),
+            key=lambda s: s[:2],
         )
-    group = [e for e in waiting if e.scheduled_for == waiting[0].scheduled_for]
-    label = friendly_time(group[0].scheduled_for.astimezone(ZoneInfo(patient.timezone)).time())
+        if not slots:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Add a medicine with a time first, so there's something to remind you about.")
+        when, dose_ids = slots[0][0], []
+        meds = list({m.id: m for t, _, m in slots if t == when}.values())
+    label = friendly_time(when)
     press_one = settings.keypress_configured
-    keypress_url = new_keypress_url(db, settings, patient.id, [e.id for e in group], now) if press_one else None
+    keypress_url = new_keypress_url(db, settings, patient.id, dose_ids, now) if press_one else None
     result, detail = notify.place_call(
-        settings, rs.phone, call_message(patient, label, [e.medication for e in group], press_one), keypress_url=keypress_url
+        settings, rs.phone, call_message(patient, label, meds, press_one), keypress_url=keypress_url
     )
     n = Notification(
         patient_id=patient.id, kind="demo", channel="call", recipient=rs.phone,
@@ -295,4 +310,4 @@ def demo_call(
     )
     db.add(n)
     db.commit()
-    return note_out(n, ", ".join(e.medication.name for e in group))
+    return note_out(n, ", ".join(m.name for m in meds))

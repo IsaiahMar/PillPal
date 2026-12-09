@@ -368,8 +368,14 @@ def test_demo_call_rings_now_with_the_next_dose_and_press_1_marks_it(client, pat
     assert client.post("/api/reminders/demo-call", headers=patient).status_code == 200
     assert "8:00 PM" in calls["call"][-1][1] and "Lisinopril" not in calls["call"][-1][1]
     twilio_post(client, calls["keypress"][-1], "1")
+
+    # With nothing left today it still rings, reading the first dose of the day; pressing 1 marks nothing.
     clock.now += timedelta(seconds=61)
-    assert client.post("/api/reminders/demo-call", headers=patient).status_code == 409
+    assert client.post("/api/reminders/demo-call", headers=patient).status_code == 200
+    assert "9:00 AM" in calls["call"][-1][1] and "Lisinopril" in calls["call"][-1][1] and "Metformin" in calls["call"][-1][1]
+    pills = {m["name"]: m["pills_remaining"] for m in client.get("/api/medications", headers=patient).json()}
+    assert "That's all you need to do" in twilio_post(client, calls["keypress"][-1], "1").text
+    assert pills == {m["name"]: m["pills_remaining"] for m in client.get("/api/medications", headers=patient).json()}
 
 
 def test_demo_call_in_simulated_mode_and_unverified(client, patient, clock, calls):
