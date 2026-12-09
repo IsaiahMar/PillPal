@@ -216,6 +216,30 @@ def test_twilio_request_shape(monkeypatch):
     assert "Take &lt;one&gt; &amp; two" in seen["data"]["Twiml"]
 
 
+def test_trial_account_falls_back_to_a_script_link(monkeypatch):
+    """Trial Twilio accounts refuse the inline script, so the call is retried with a link to it."""
+    from urllib.parse import parse_qs, urlsplit
+
+    posts = []
+
+    class Reply:
+        def __init__(self, status_code, text=""):
+            self.status_code, self.text = status_code, text
+
+    def fake_post(url, auth, data, timeout):
+        posts.append(data)
+        if "Twiml" in data:
+            return Reply(400, '{"message": "Invalid or disallowed parameters provided - trial accounts have limited parameter access"}')
+        return Reply(201)
+
+    monkeypatch.setattr(notify.httpx, "post", fake_post)
+    s = Settings(_env_file=None, twilio_account_sid="AC123", twilio_auth_token="tok", twilio_from_number="+15550001111")
+    assert notify.place_call(s, "+14155550123", "Take <one> & two") == ("sent", "Call placed.")
+    assert len(posts) == 2 and "Twiml" not in posts[1] and posts[1]["Method"] == "GET"
+    link = urlsplit(posts[1]["Url"])
+    assert link.netloc == "twimlets.com" and parse_qs(link.query)["Twiml"] == [notify.call_twiml("Take <one> & two")]
+
+
 def test_caregiver_cannot_use_reminder_settings(client):
     h = as_user("cg-1")
     client.put("/api/me", json={"full_name": "Dana", "role": "caregiver"}, headers=h)

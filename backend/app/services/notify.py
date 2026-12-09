@@ -10,6 +10,7 @@ import hmac
 import re
 import smtplib
 from email.message import EmailMessage
+from urllib.parse import urlencode
 from xml.sax.saxutils import escape
 
 import httpx
@@ -19,6 +20,7 @@ from phonenumbers import PhoneNumberType
 from ..config import Settings
 
 TWILIO_API = "https://api.twilio.com/2010-04-01"
+TWIMLET_ECHO = "https://twimlets.com/echo"
 
 
 def normalize_phone(raw: str, default_country: str = "1") -> str:
@@ -107,13 +109,19 @@ def twilio_signature(auth_token: str, url: str, params: dict[str, str]) -> str:
 def place_call(settings: Settings, to: str, message: str, keypress_url: str | None = None) -> tuple[str, str]:
     if not settings.calls_configured:
         return "simulated", "Twilio isn't set up, so no phone rang. The call would say: " + message[:150]
+    script = call_twiml(message, keypress_url)
+    url = f"{TWILIO_API}/Accounts/{settings.twilio_account_sid}/Calls.json"
+    auth = (settings.twilio_account_sid, settings.twilio_auth_token)
+    base = {"To": to, "From": settings.twilio_from_number}
     try:
-        r = httpx.post(
-            f"{TWILIO_API}/Accounts/{settings.twilio_account_sid}/Calls.json",
-            auth=(settings.twilio_account_sid, settings.twilio_auth_token),
-            data={"To": to, "From": settings.twilio_from_number, "Twiml": call_twiml(message, keypress_url)},
-            timeout=15,
-        )
+        r = httpx.post(url, auth=auth, data={**base, "Twiml": script}, timeout=15)
+        if r.status_code == 400 and "disallowed parameters" in r.text:
+            # Trial Twilio accounts may not send the script inline. Hand Twilio a link to its own
+            # "echo" Twimlet instead, which simply serves back the script given in the link.
+            r = httpx.post(
+                url, auth=auth, timeout=15,
+                data={**base, "Url": f"{TWIMLET_ECHO}?{urlencode({'Twiml': script})}", "Method": "GET"},
+            )
     except httpx.HTTPError as exc:
         return "failed", f"Couldn't reach Twilio: {type(exc).__name__}"
     if r.status_code >= 400:
