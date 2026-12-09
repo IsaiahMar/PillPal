@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "dev:phone": "PHONE=1 PUBLIC_API_URL= astro dev"
   },
   "dependencies": {
     "@astrojs/react": "^7.1.2",
@@ -27,6 +28,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.4",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
     "tailwindcss": "^4.3.4"
   }
 }

@@ -130,7 +130,7 @@ class Notification(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
     dose_event_id: Mapped[int | None] = mapped_column(ForeignKey("dose_events.id"), nullable=True, index=True)
-    kind: Mapped[str] = mapped_column(String(10))  # due | missed | test | invite
+    kind: Mapped[str] = mapped_column(String(10))  # due | missed | test | demo | invite | verify | pressed
     channel: Mapped[str] = mapped_column(String(10))  # call | email
     recipient: Mapped[str] = mapped_column(String(255))
     status: Mapped[str] = mapped_column(String(10), default="queued")  # queued | sent | simulated | failed
@@ -151,6 +151,20 @@ class CareInvite(Base):
     caregiver_id: Mapped[str | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class CallKeypress(Base):
+    """A reminder call that lets the patient press 1 to mark the doses taken. Twilio sends the
+    keypress to a link carrying a random token; only the token's hash is stored. It expires and
+    works once. An empty dose list means a test call (pressing 1 changes nothing)."""
+
+    __tablename__ = "call_keypresses"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
+    dose_event_ids: Mapped[str] = mapped_column(String(255), default="")  # comma-separated
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
 class PhoneVerification(Base):

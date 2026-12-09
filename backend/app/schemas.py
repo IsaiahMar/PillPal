@@ -163,6 +163,7 @@ class ReminderSettingsOut(BaseModel):
     email_enabled: bool
     email: str
     calls_live: bool  # False = simulated mode (no Twilio credentials on the server)
+    press_one_live: bool = False  # calls ask "press 1 once you've taken it"
     email_live: bool
     recent: list[NotificationOut]
 
@@ -216,6 +217,18 @@ class InviteAcceptIn(BaseModel):
 
 class LabelIn(BaseModel):
     text: str = Field(max_length=6000)
+
+
+class LabelPhotoIn(BaseModel):
+    """A photo of a label, base64-encoded (the app shrinks it to a JPEG first)."""
+
+    image_base64: str = Field(min_length=100, max_length=4_100_000)
+    mime_type: Literal["image/jpeg", "image/png", "image/webp"] = "image/jpeg"
+
+
+class LabelReaderOut(BaseModel):
+    # True when label photos are read by the server (Gemini) instead of on the device.
+    photo_reader: bool
 
 
 class LabelOut(BaseModel):

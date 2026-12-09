@@ -37,6 +37,29 @@ Open <http://localhost:5173> and sign in with a demo account (password **pillpal
 
 Demo mode is for local use only. It's off unless `DEV_LOGIN=true` is set.
 
+### Phone call reminders with "press 1"
+1. In `backend/.env` set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_FROM_NUMBER` (see `.env.example`).
+   On a Twilio trial account, first add your own number under **Verified Caller IDs**.
+2. To let people press 1 to mark a dose taken, Twilio must be able to reach the API. Start a tunnel
+   (`brew install cloudflared`, then `cloudflared tunnel --url http://localhost:8000`) and set
+   `PUBLIC_API_URL` to the `https://….trycloudflare.com` address it prints. Restart the API.
+3. On **Reminders**, save and verify your number, then use **Call me now**, or add a medicine due in a
+   minute. The call reads the medicine out; press 1 and it shows as taken on **Today**.
+
+Trial accounts play a short Twilio message first and ask you to press a key before PillPal speaks.
+
+### Try it on your phone (camera label scan)
+Phones only allow the camera on `https` pages, so there is a phone mode that serves the app over
+https on your Wi-Fi and passes API calls through to the backend:
+```bash
+cd frontend
+PUBLIC_DEV_LOGIN=true API_PROXY_TARGET=http://localhost:8000 npm run dev:phone -- --ignore-lock
+```
+Open the **Network** address it prints (e.g. `https://192.168.1.20:4321`) on a phone on the same Wi-Fi.
+The certificate is self-signed, so tap through the warning once ("Show details → visit this website"
+on iPhone, "Advanced → Proceed" on Android). `--ignore-lock` lets it run next to a normal `npm run dev`.
+
+
 ### First-time setup
 
 #### 1. Supabase (one person does this, then shares the keys privately with the team)
@@ -116,7 +139,7 @@ make sure a dose is only announced once) and `care_invites`.
 
 **Reminders (`/reminders`).** A patient saves a phone number and switches on any of:
 - **Phone call**: at each dose time PillPal calls the number and a voice says which medicine to take
-  (doses at the same time share one call). "Call me now to test" rings straight away.
+  (doses at the same time share one call). "Call me now to test" rings straight away. **Demo** rings straight away with the real reminder for your next dose today (and press 1 marks it taken), so you can show a reminder without waiting for its time.
   The number must be **verified** first: PillPal calls it and reads out a 6-digit code to type in
   (in simulated mode the code is shown on screen instead). Only ordinary landline and mobile numbers in `CALL_REGIONS` (default US and Canada) can be called, at most `MAX_CALLS_PER_DAY` (30) per patient.
 - **Email** to the account's address.
@@ -143,14 +166,21 @@ the OCR engine from a CDN). The text goes to `POST /api/medications/parse-label`
 (`app/services/label.py`), which picks out the name, strength, directions, quantity and times to
 pre-fill the form. The person always reviews before saving.
 
+**Optional: read the photo with Google Gemini.** Set `GEMINI_API_KEY` on the backend and the photo is
+sent to Gemini instead (`app/services/label_ai.py`), which reads curved bottles and poor light much
+better. The page tells the person the photo is sent to Google before they take it, PillPal does not
+store the photo, and if Gemini is unavailable the app falls back to reading on the device.
+
 | Endpoint | Purpose |
 |---|---|
 | `GET/PUT /api/reminders`, `POST /api/reminders/test-call` | Reminder settings and test call (patient) |
+| `POST /api/reminders/demo-call` | Call now with the reminder for the next dose today (patient) |
 | `POST /api/reminders/verify`, `POST /api/reminders/verify/confirm` | Prove the phone number is yours |
 | `GET/POST /api/caregivers`, `DELETE /api/caregivers/{id}` | Invite / remove caregivers (patient) |
 | `GET /api/care/invites`, `POST /api/care/invites/{id}/accept`, `POST /api/care/accept` | Accept an invitation (caregiver) |
 | `GET /api/care/patients`, `GET /api/care/patients/{id}` | Read-only patient record (caregiver) |
 | `POST /api/medications/parse-label` | OCR text → draft medicine |
+| `GET /api/medications/label-reader`, `POST /api/medications/scan-label` | Whether photos are read by Gemini here; label photo → draft medicine |
 
 Not built yet: confirming a dose by pressing a key during the call (needs a public webhook URL for Twilio).
 

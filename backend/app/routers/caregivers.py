@@ -19,7 +19,7 @@ from ..deps import get_caregiver, get_now, get_patient
 from ..models import CareInvite, CareLink, Notification, Profile
 from ..schemas import CaregiverInviteIn, CaregiverOut, InviteAcceptIn, InviteForMe, PatientRecord, PatientSummary
 from ..services import doses as svc
-from ..services import notify
+from ..services import email_html, notify
 from .dev import DEMO_ACCOUNTS
 from .doctors import _summary_fields
 
@@ -116,6 +116,7 @@ def invite_caregiver(
         "their daily medicines, and we'll email you if a dose is missed.\n\n"
         f"Accept the invitation: {invite_url(invite, settings)}\n\n"
         f"This link works for {settings.invite_valid_days} days. If you don't know {inviter}, ignore this email.",
+        html=email_html.caregiver_invite(inviter, invite_url(invite, settings), settings.invite_valid_days),
     )
     db.add(Notification(
         patient_id=patient.id, kind="invite", channel="email", recipient=email, status=result,

@@ -8,6 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.auth import AuthUser, get_current_user
+from app.config import Settings, get_settings
 from app.db import Base, get_db
 from app.deps import get_now
 from app.main import create_app
@@ -50,6 +51,9 @@ def client(clock):
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = fake_user
     app.dependency_overrides[get_now] = lambda: clock.now
+    # Never read the developer's .env: a real Twilio login there would make tests place calls.
+    test_settings = Settings(_env_file=None)
+    app.dependency_overrides[get_settings] = lambda: test_settings
     return TestClient(app)
 
 

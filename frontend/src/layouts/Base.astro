@@ -17,6 +17,10 @@ const { title = 'PillPal', description = 'Medication reminders, pill counts and 
     <meta name="description" content={description} />
     <meta name="theme-color" content="#0f766e" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="PillPal" />
     <link rel="preload" href="/fonts/digits.woff2" as="font" type="font/woff2" crossorigin />
     <title>{title === 'PillPal' ? title : `${title} · PillPal`}</title>
     <ClientRouter />

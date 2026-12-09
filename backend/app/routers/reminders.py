@@ -7,10 +7,11 @@ import hashlib
 import hmac
 import secrets
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from ..config import Settings, get_settings
 from ..db import get_db
@@ -20,7 +21,10 @@ from ..schemas import (
     NotificationOut, ReminderSettingsIn, ReminderSettingsOut, VerifyConfirmIn, VerifyStartOut,
 )
 from ..services import notify
-from ..services.reminders import calls_in_last_day, first_name, phone_verified
+from ..services.doses import ensure_today_events
+from ..services.reminders import call_message, calls_in_last_day, first_name, phone_verified
+from ..timeutil import friendly_time
+from .voice import new_keypress_url
 
 router = APIRouter(prefix="/api/reminders", tags=["reminders"])
 
@@ -53,6 +57,7 @@ def to_out(db: Session, patient: Profile, rs: ReminderSettings | None, settings:
         email_enabled=bool(rs and rs.email_enabled),
         email=patient.email,
         calls_live=settings.calls_configured,
+        press_one_live=settings.keypress_configured,
         email_live=settings.email_configured,
         recent=[note_out(n, med_name) for n, med_name in rows],
     )
@@ -220,9 +225,15 @@ def test_call(
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "PillPal has called this number a lot today. Try again tomorrow.")
     message = (
         f"Hello {first_name(patient)}. This is a test call from PillPal. "
-        "When it is time to take your medicine, we will call this number and tell you which one. Goodbye."
+        "When it is time to take your medicine, we will call this number and tell you which one."
     )
-    result, detail = notify.place_call(settings, rs.phone, message)
+    keypress_url = None
+    if settings.keypress_configured:
+        # Let them try pressing 1; a test call has no doses, so nothing is marked.
+        keypress_url = new_keypress_url(db, settings, patient.id, [], now)
+    else:
+        message += " Goodbye."
+    result, detail = notify.place_call(settings, rs.phone, message, keypress_url=keypress_url)
     n = Notification(
         patient_id=patient.id, kind="test", channel="call", recipient=rs.phone,
         status=result, detail=detail[:255], created_at=now,
@@ -230,3 +241,73 @@ def test_call(
     db.add(n)
     db.commit()
     return note_out(n)
+
+
+@router.post("/demo-call", response_model=NotificationOut)
+def demo_call(
+    patient: Profile = Depends(get_patient),
+    db: Session = Depends(get_db),
+    now: datetime = Depends(get_now),
+    settings: Settings = Depends(get_settings),
+):
+    """Place a real reminder call right now, without waiting for the dose time: it names the
+    patient's next medicines today and, when press-1 is on, pressing 1 marks them taken. If
+    nothing is left today it reads out the first dose of the day. Made for showing PillPal to
+    someone. The same rules as every other call apply."""
+    rs = db.get(ReminderSettings, patient.id)
+    if rs is None or not rs.phone:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Save your phone number first.")
+    if not phone_verified(db, rs):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Verify your phone number first.")
+    if not notify.callable_number(settings, rs.phone):
+        raise HTTPException(422, "PillPal can't call that number. Use a regular US or Canadian phone number.")
+    last = db.scalars(
+        select(Notification)
+        .where(Notification.patient_id == patient.id, Notification.kind.in_(("test", "demo")))
+        .order_by(Notification.created_at.desc())
+        .limit(1)
+    ).first()
+    if last is not None and now - last.created_at < TEST_CALL_GAP:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Please wait a minute before trying another call.")
+    if calls_in_last_day(db, patient.id, now) >= settings.max_calls_per_day:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "PillPal has called this number a lot today. Try again tomorrow.")
+
+    # The next doses still waiting today (ones at the same time share the call).
+    missed_before = now - timedelta(minutes=settings.missed_after_minutes)
+    waiting = sorted(
+        (e for e in ensure_today_events(db, patient, now) if e.status == "pending" and e.scheduled_for > missed_before),
+        key=lambda e: (e.scheduled_for, e.medication_id),
+    )
+    tz = ZoneInfo(patient.timezone)
+    if waiting:
+        group = [e for e in waiting if e.scheduled_for == waiting[0].scheduled_for]
+        meds, dose_ids = [e.medication for e in group], [e.id for e in group]
+        when = group[0].scheduled_for.astimezone(tz).time()
+    else:
+        # Nothing left today (a late-evening demo): read out the first dose of the day instead.
+        # No dose is attached, so pressing 1 is only a walk-through and marks nothing.
+        slots = sorted(
+            ((st.time_of_day, m.id, m) for m in db.scalars(
+                select(Medication)
+                .where(Medication.patient_id == patient.id, Medication.active.is_(True))
+                .options(joinedload(Medication.schedule_times))
+            ).unique() for st in m.schedule_times),
+            key=lambda s: s[:2],
+        )
+        if not slots:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Add a medicine with a time first, so there's something to remind you about.")
+        when, dose_ids = slots[0][0], []
+        meds = list({m.id: m for t, _, m in slots if t == when}.values())
+    label = friendly_time(when)
+    press_one = settings.keypress_configured
+    keypress_url = new_keypress_url(db, settings, patient.id, dose_ids, now) if press_one else None
+    result, detail = notify.place_call(
+        settings, rs.phone, call_message(patient, label, meds, press_one), keypress_url=keypress_url
+    )
+    n = Notification(
+        patient_id=patient.id, kind="demo", channel="call", recipient=rs.phone,
+        status=result, detail=detail[:255], created_at=now,
+    )
+    db.add(n)
+    db.commit()
+    return note_out(n, ", ".join(m.name for m in meds))
