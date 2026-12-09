@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Check a pill bottle{% endblock %}
+{% block content %}
+<section class="card narrow" id="label-check"
+         data-check-url="{{ url_for('check_label_api') }}"
+         data-csrf="{{ csrf_token }}"
+         data-med-id="{{ expected.id if expected else '' }}"
+         data-time="{{ time_of_day }}">
+  <h1>📷 Check your pill bottle</h1>
+
+  {% if expected %}
+    <p class="check-target">Checking for: <strong>{{ expected.name }} {{ expected.dose }}</strong>
+      {% if time_of_day %}<br><span class="hint">{{ time_of_day|time12 }} dose</span>{% endif %}</p>
+    {% if expected.photo_url or expected.imprint %}
+    <figure class="pill-reference">
+      {% if expected.photo_url %}
+        <img src="{{ expected.photo_url }}" alt="Your photo of the {{ expected.name }} pill">
+      {% endif %}
+      <figcaption>Your {{ expected.name }} pill should look like this.
+        {% if expected.imprint %}It's marked "<span class="imprint">{{ expected.imprint }}</span>".{% endif %}</figcaption>
+    </figure>
+    {% endif %}
+  {% else %}
+    <p>Take a photo of a pill bottle's label. PillPal will tell you which of your medications it is.</p>
+  {% endif %}
+
+  <label class="btn btn-primary btn-block camera-btn" for="label-photo">
+    📷 Take a photo of the label
+  </label>
+  <input id="label-photo" class="visually-hidden" type="file" accept="image/*" capture="environment">
+
+  <ul class="tips">
+    <li>Use good light and avoid glare.</li>
+    <li>Hold the bottle so the <strong>medication name</strong> fills most of the photo.</li>
+    <li>Turn the bottle so the name and strength (like "10 mg") are facing you.</li>
+  </ul>
+
+  <img id="label-preview" class="label-preview" alt="Your photo of the label" hidden>
+  <p id="check-status" class="check-status" role="status" aria-live="polite"></p>
+  <div id="check-result" aria-live="polite"></div>
+
+  {# Shown by check_label.js only when the label matches and nothing looks wrong. #}
+  {% if expected and time_of_day and not already_taken %}
+  <form id="take-form" method="post" action="{{ url_for('take_dose') }}" hidden>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="med_id" value="{{ expected.id }}">
+    <input type="hidden" name="time" value="{{ time_of_day }}">
+    <button class="btn btn-primary btn-block" type="submit">I took it</button>
+  </form>
+  {% elif already_taken %}
+    <p class="flash flash-warning">You already marked this dose as taken today. Do not take it again.</p>
+  {% endif %}
+
+  <a class="btn btn-secondary btn-block" href="{{ url_for('dashboard') }}">Back to today</a>
+
+  <p class="hint privacy-note">🔒 Your photo stays on your phone. Only the words read from the label
+    are sent to PillPal. PillPal can misread labels, and it does not identify loose pills.
+    If anything looks wrong, ask your pharmacist.</p>
+</section>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js" defer></script>
+<script src="{{ url_for('static', filename='check_label.js') }}" defer></script>
+{% endblock %}

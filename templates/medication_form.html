@@ -5,7 +5,7 @@
 <section class="card narrow">
   <h1>{{ "Edit" if editing else "Add a" }} medication</h1>
   {# TODO (Weeks 10-12): "Scan a prescription label" button that pre-fills this form via OCR. #}
-  <form method="post">
+  <form method="post" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
     <label for="name">1. Medication name</label>
@@ -41,6 +41,33 @@
 
     <label for="instructions">Notes <span class="hint">(optional, e.g. "Take with food")</span></label>
     <input id="instructions" name="instructions" value="{{ med.instructions if med else '' }}">
+
+    <fieldset class="pill-photo-field">
+      <legend>What the pill looks like <span class="hint">(optional)</span></legend>
+      <p class="hint" id="photo-hint">A photo helps you, and anyone helping you, check it's the right pill.
+        Put one pill on a plain surface in good light.</p>
+
+      {% if med and med.pill_photo %}
+        <div class="current-photo">
+          <img src="{{ pill_photo_url(med.id, med.pill_photo) }}" alt="Current photo of the {{ med.name }} pill"
+               width="120" height="120">
+          <label class="checkbox-label"><input type="checkbox" name="remove_photo" value="1"> Remove this photo</label>
+        </div>
+      {% endif %}
+
+      <label class="btn btn-secondary btn-block camera-btn" for="pill_photo">
+        📷 {{ "Take a new photo of the pill" if med and med.pill_photo else "Add a photo of the pill" }}
+      </label>
+      <input id="pill_photo" name="pill_photo" class="visually-hidden" type="file"
+             accept="image/*" capture="environment" aria-describedby="photo-hint">
+      <img id="pill-photo-preview" class="pill-photo-preview" alt="Your new photo of the pill" hidden>
+      <p id="pill-photo-status" class="hint" role="status" aria-live="polite"></p>
+
+      <label for="imprint">Letters or numbers stamped on the pill</label>
+      <input id="imprint" name="imprint" maxlength="40" autocomplete="off" autocapitalize="characters"
+             placeholder="e.g. M 20" aria-describedby="imprint-hint" value="{{ med.imprint if med and med.imprint else '' }}">
+      <p id="imprint-hint" class="hint">Called the "imprint". Your pharmacist can tell you what it should be.</p>
+    </fieldset>
 
     <button class="btn btn-primary btn-block" type="submit">Save medication</button>
   </form>

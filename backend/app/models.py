@@ -179,3 +179,40 @@ class PhoneVerification(Base):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
+    doctor_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
+    medication_id: Mapped[int | None] = mapped_column(ForeignKey("medications.id"), nullable=True)
+    subject: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class Message(Base):
+    __tablename__ = "messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id"), index=True)
+    sender_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"))
+    body: Mapped[str] = mapped_column(String(4000))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    read_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class DoctorNote(Base):
+    __tablename__ = "doctor_notes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
+    doctor_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
+    body: Mapped[str] = mapped_column(String(2000))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class DoctorReview(Base):
+    __tablename__ = "doctor_reviews"
+    patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), primary_key=True)
+    doctor_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), primary_key=True)
+    reviewed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    follow_up: Mapped[str | None] = mapped_column(String(10), nullable=True)

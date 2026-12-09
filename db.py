@@ -61,6 +61,41 @@ def schema_path(mysql_url=None):
     return os.path.join(BASE_DIR, "schema_mysql.sql" if is_mysql(mysql_url) else "schema.sql")
 
 
+# Columns added after the first release. Databases created earlier get them on startup,
+# so nobody has to erase their data. (table, column, SQLite type, MySQL type)
+ADDED_COLUMNS = [
+    ("medications", "pill_photo", "TEXT", "VARCHAR(255) NULL"),
+    ("medications", "imprint", "TEXT NOT NULL DEFAULT ''", "VARCHAR(50) NOT NULL DEFAULT ''"),
+]
+
+
+def table_columns(conn, table):
+    """Column names of a table, or None if the table doesn't exist yet."""
+    if isinstance(conn, MySQLConnection):
+        exists = conn.execute(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
+            (table,)).fetchone()
+        if exists is None:
+            return None
+        return {r["Field"] for r in conn.execute(f"SHOW COLUMNS FROM {table}")}
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return {r["name"] for r in rows} or None
+
+
+def add_missing_columns(conn):
+    """Bring an older database up to date. Returns the columns that were added."""
+    added = []
+    mysql = isinstance(conn, MySQLConnection)
+    for table, column, sqlite_type, mysql_type in ADDED_COLUMNS:
+        existing = table_columns(conn, table)
+        if existing is None or column in existing:
+            continue
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {mysql_type if mysql else sqlite_type}")
+        added.append(f"{table}.{column}")
+    conn.commit()
+    return added
+
+
 # ------------------------------------------------------------------ MySQL
 
 def _to_mysql(sql):

@@ -4,6 +4,7 @@ import { useAuth } from '../../lib/AuthContext'
 import { api } from '../../lib/api'
 import { formatDays, formatTime, greeting, joinWords } from '../../lib/format'
 import CapsuleDot from '../../components/CapsuleDot'
+import DoctorFollowUp from './DoctorFollowUp'
 import AdherenceChart from '../AdherenceChart'
 
 const STATUS = {
@@ -181,6 +182,7 @@ export function Record({ id, base = '/api/doctor' }) {
           </>
         )}
       </section>
+      {base === '/api/doctor' && <DoctorFollowUp key={id} id={id} />}
       <p className="text-xs text-ink-3">
         “Not confirmed” means the patient didn’t mark the dose as taken in PillPal. It is a missing record, not proof the dose was missed.
       </p>

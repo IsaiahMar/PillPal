@@ -152,6 +152,7 @@ export default function AppShell({ children }) {
             </nav>
           )}
           <div className="ml-auto flex items-center gap-2">
+            {(isPatient || isDoctor) && <a className="link text-sm" href="/messages">Messages</a>}
             {isPatient && <HelpMenu contacts={contacts} />}
             <AccountMenu profile={profile} onSignOut={handleSignOut} />
           </div>

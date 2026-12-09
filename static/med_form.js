@@ -113,3 +113,56 @@
     if (e.key === "Escape") { clearSuggestions(); nameInput.focus(); }
   });
 })();
+
+// Pill photo: show a preview and shrink big phone photos before uploading.
+// The server checks and re-saves every photo anyway, so if shrinking isn't
+// supported the original file is simply uploaded.
+(() => {
+  const input = document.getElementById("pill_photo");
+  const preview = document.getElementById("pill-photo-preview");
+  const status = document.getElementById("pill-photo-status");
+  if (!input || !preview) return;
+  const MAX_SIDE = 1200;
+  let shrinking = false;
+
+  async function shrink(file) {
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
+    if (!blob) throw new Error("toBlob failed");
+    return new File([blob], "pill.jpg", { type: "image/jpeg" });
+  }
+
+  input.addEventListener("change", async () => {
+    if (shrinking) return;                 // our own change below
+    const file = input.files[0];
+    if (!file) { preview.hidden = true; status.textContent = ""; return; }
+    if (!file.type.startsWith("image/")) {
+      status.textContent = "That file isn't a photo. Please choose a picture.";
+      input.value = "";
+      return;
+    }
+    preview.src = URL.createObjectURL(file);
+    preview.hidden = false;
+    status.textContent = "Photo added. It will be saved when you tap Save medication.";
+    const remove = document.querySelector('input[name="remove_photo"]');
+    if (remove) remove.checked = false;
+    try {
+      const small = await shrink(file);
+      if (small.size < file.size) {
+        const dt = new DataTransfer();
+        dt.items.add(small);
+        shrinking = true;
+        input.files = dt.files;
+        shrinking = false;
+      }
+    } catch (e) {
+      shrinking = false;                   // older browser: upload the original
+    }
+  });
+})();

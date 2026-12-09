@@ -52,6 +52,8 @@ CREATE TABLE medications (
     pills_per_dose  INT          NOT NULL DEFAULT 1,
     pills_remaining INT          NOT NULL DEFAULT 0,
     instructions    VARCHAR(500) NOT NULL DEFAULT '',   -- e.g. "Take with food"
+    pill_photo      VARCHAR(255) NULL,                  -- file name in instance/pill_photos
+    imprint         VARCHAR(50)  NOT NULL DEFAULT '',   -- letters/numbers stamped on the pill
     active          TINYINT      NOT NULL DEFAULT 1,
     created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

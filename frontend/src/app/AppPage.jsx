@@ -12,7 +12,10 @@ import Reminders from './screens/Reminders'
 import Caregivers from './screens/Caregivers'
 import CaregiverHome from './screens/CaregiverHome'
 
+import Messages from './screens/Messages'
+
 const SCREENS = {
+  messages: Messages,
   today: Today,
   medicines: Medicines,
   'medicine-form': MedicineForm,
@@ -30,7 +33,7 @@ function Gate({ screen }) {
     if (session === null) redirect(screen === 'doctor' ? '/doctor/signin' : '/signin')
     else if (session && profile === null) redirect('/welcome')
     // Doctors only have the portal; everyone else never sees it.
-    else if (profile?.role === 'doctor' && screen !== 'doctor') redirect('/doctor')
+    else if (profile?.role === 'doctor' && !['doctor', 'messages'].includes(screen)) redirect('/doctor')
     else if (profile && profile.role !== 'doctor' && screen === 'doctor') redirect('/today')
   }, [session, profile, screen])
 
@@ -42,7 +45,7 @@ function Gate({ screen }) {
       </div>
     )
   if (!session || !profile) return <p className="container-app py-20 text-ink-3" role="status">Loading…</p>
-  if ((profile.role === 'doctor') !== (screen === 'doctor'))
+  if (screen !== 'messages' && (profile.role === 'doctor') !== (screen === 'doctor'))
     return <p className="container-app py-20 text-ink-3" role="status">Loading…</p>
 
   if (profile.role === 'caregiver') {

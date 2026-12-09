@@ -336,6 +336,52 @@ built and its limits. Refresh it with `python -m drugdata.build`.
 The typo-tolerant matching (`drugdata.lookup.closest`) is also what label scanning (#4)
 can use to correct names the text recognition misreads.
 
+### Pill bottle check (camera)
+
+Before taking a dose, the patient can tap **📷 Check bottle** (on each dose) or **📷 Check a
+pill bottle** (top of the dashboard) and photograph the pharmacy label. On a phone this opens
+the camera.
+
+1. **The phone reads the label.** [Tesseract.js](https://github.com/naptha/tesseract.js) runs
+   text recognition inside the browser, so **the photo never leaves the phone**. Only the text
+   is sent to PillPal.
+2. **PillPal compares the text** with the patient's medications (`drugdata/labelcheck.py`):
+   - ✅ right medication, and the strength matches → shows the **I took it** button
+   - ⚠️ wrong bottle → "this is your Metformin, you're looking for Lisinopril"
+   - ⚠️ right drug but wrong strength ("label says 20 mg, schedule says 10 mg")
+   - ⚠️ combination pill ("this label also lists Hydrochlorothiazide")
+   - ⚠️ a drug that isn't on the patient's list (named using the FDA list)
+   - ❓ couldn't read it → tips for a better photo
+   It tolerates OCR typos ("LISINOPRL 1O MG") and knows brand ↔ generic names (Zestril =
+   Lisinopril) from the FDA data.
+
+It reads **labels, not loose pills**. Identifying a pill from a photo is unreliable, so it is
+out of scope (see the scope doc). The page says PillPal can misread labels and to ask a
+pharmacist if anything looks wrong. Tests: `tests/test_labelcheck.py`.
+
+### Pill photos (what each pill looks like)
+
+On the add/edit medication form, **📷 Add a photo of the pill** opens the camera. The patient
+can also type the **imprint**, the letters or numbers stamped on the pill (e.g. "M 20").
+The photo and imprint then show on each dose card, on the pill bottle check page ("Your
+Atorvastatin pill should look like this"), to linked caregivers, and in the doctor portal.
+
+- Photos are saved in `instance/pill_photos/` (not committed). The database stores only the
+  file name, so this works the same on SQLite and MySQL.
+- The server re-saves every upload with Pillow: it checks the file really is a picture,
+  shrinks it to 1000 px, and removes hidden data such as GPS location. Uploads over 15 MB are
+  refused. The phone also shrinks photos before uploading, so they're fast on mobile data.
+- Photos are served from `/medications/<id>/photo`, only to the patient, a linked caregiver
+  or a linked doctor. Anyone else gets "not found".
+- Older databases get the new `pill_photo` and `imprint` columns automatically the first time
+  the app starts (`db.add_missing_columns`). Your data is kept.
+- Use photos of demo pills only; the scope doc says no real patient data.
+
+Tests: `tests/test_pill_photos.py`.
+
+On a phone, the camera works over plain `http://` (for example with `python main.py --phone`
+on a hotspot). The text reader downloads about 5 MB the first time, so the phone needs internet.
+
 ### Mobile app
 
 PillPal is a **Progressive Web App (PWA)**: the same website can be installed on a phone's
@@ -383,10 +429,12 @@ db.py                Database connection: MySQL (DATABASE_URL in .env) or SQLite
 schema_mysql.sql     MySQL version of schema.sql
 setup_mysql.py       One-time MySQL setup (database, app login, .env, tables)
 drugdata/            FDA medication list (drugs.csv), its build script and search code
+drugdata/labelcheck.py  Pill bottle check: label text -> right medication / strength?
 tests/               pytest tests for the app, the ML pipeline and the drug list
 templates/           HTML pages (Jinja templates)
 static/style.css     Large-text, high-contrast styles
 instance/pillpal.db  Database file (created automatically, not committed)
+instance/pill_photos/ Pill photos uploaded on the medication form (not committed)
 ```
 
 ### Feature checklist (from the scope doc)
@@ -396,7 +444,7 @@ instance/pillpal.db  Database file (created automatically, not committed)
 | 1 | Patient and caregiver accounts; patient grants caregiver access | ✅ Done |
 | 2 | Daily dashboard: taken / due / missed | ✅ Done |
 | 3 | Guided add-medication form (name, dose, times) | ✅ Done, with FDA name suggestions and strength buttons |
-| 4 | Prescription label photo → OCR fills form | ⬜ Weeks 10–12 |
+| 4 | Prescription label photo → OCR | 🟨 Pill bottle check done (photo → right medication?). Pre-filling the add form still to do |
 | 5 | One-click "I took it" with already-taken warning | ✅ Done (plus Undo) |
 | 6 | Pill count per medication | ✅ Done (decrements on each dose) |
 | 7 | Reminder at dose time (email or browser notification) | ⬜ Weeks 7–9 |

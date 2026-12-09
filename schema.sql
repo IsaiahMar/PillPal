@@ -38,6 +38,8 @@ CREATE TABLE medications (
     pills_per_dose  INTEGER NOT NULL DEFAULT 1,
     pills_remaining INTEGER NOT NULL DEFAULT 0,
     instructions    TEXT NOT NULL DEFAULT '',   -- e.g. "Take with food"
+    pill_photo      TEXT,                       -- file name in instance/pill_photos
+    imprint         TEXT NOT NULL DEFAULT '',   -- letters/numbers stamped on the pill
     active          INTEGER NOT NULL DEFAULT 1,
     created_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );

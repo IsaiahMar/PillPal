@@ -1,0 +1,47 @@
+PillPal — Aditya's doctor workflow contribution (Version A)
+
+Contribution
+Implemented patient–doctor conversations in the FastAPI/React build, including general or medication-specific questions, replies, timestamps, persisted history and unread indicators. Added doctor-private notes, reviewed timestamps and optional follow-up dates. Access requires an active patient–doctor sharing link. Added integration coverage for the workflow and authorization boundaries.
+
+TRELLO CARD 1: Patient–doctor messaging
+User story: As a patient, I want to ask my assigned doctor a general or medication-specific question and read their reply so I can clarify my medication records.
+Acceptance criteria:
+- Patients can choose a linked doctor and either an owned active medicine or a general question.
+- A nonblank subject and message are required; length limits are enforced server-side.
+- Both participants can read persisted history and reply with visible sender names and timestamps.
+- Conversations display unread counts; opening a conversation marks only displayed messages read.
+- Other patients, unrelated doctors and caregivers cannot access the conversation.
+- Removing sharing blocks reading and replying for both participants.
+Development checklist: database/API; React inbox and forms; permission and workflow tests.
+
+TRELLO CARD 2: Doctor notes and follow-up
+User story: As a doctor, I want to record private notes and a review date for a shared patient so I can organize follow-up work.
+Acceptance criteria:
+- The doctor can add timestamped notes to a linked patient's record.
+- Notes are visible only to their author, not the patient or other linked doctors.
+- Mark reviewed records a timestamp and an optional date; dates before today are rejected.
+- Reviewing does not modify patient-reported dose activity.
+- Revoked sharing blocks notes and reviews.
+- Follow-up dates persist; they do not trigger automated reminders.
+Development checklist: notes/review tables and API; doctor panel; access and persistence tests.
+
+SHORT DEMO (about 3 minutes)
+1. Open http://localhost:5173/signin as rose@example.com / pillpal123.
+2. Add a sample medicine. Under Doctors, ensure doctor@example.com is linked.
+3. Open Messages, expand Ask your doctor a question, select that medicine and send a sample question.
+4. Sign out and open /doctor/signin as doctor@example.com / pillpal123.
+5. Select Rose and show the medicine, add a private note, mark reviewed with a future date.
+6. Open Messages, show the unread question and send a reply.
+7. Sign back in as Rose, open Messages and read the reply.
+8. Optional permission demonstration: remove the doctor under Doctors; the conversation disappears and that doctor loses record access.
+Use separate browser profiles for simultaneous patient/doctor sessions; tabs share login storage.
+
+Validation commands
+cd backend && .venv/bin/python -m pytest -q
+cd frontend && npm run build
+
+Implementation limits
+Messages refresh every 15 seconds while the page is visible. No message email/push notifications or attachments. Notes remain private to the author. Medication records remain patient-managed. New tables are created on API startup using the project's existing create_all prototype convention. No existing records are reset.
+
+Submission
+Paste the two stories and criteria into Sprint Backlog cards, link implementation tasks, attach test results and a short demo recording, and document the contribution above. Have a teammate review before marking Done. No Trello changes or GitHub push were performed by this task.

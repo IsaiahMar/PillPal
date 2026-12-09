@@ -10,3 +10,4 @@
 @media(max-width:850px){.doctor-header{grid-template-columns:1fr 1fr}.doctor-header .portal-title{grid-column:1 / -1;grid-row:2}.doctor-header .profile{grid-column:2;grid-row:1}.doctor-header .brand{font-size:26px}}
 
 #save-review{margin-top:14px}#saved-notes p{white-space:pre-wrap;overflow-wrap:anywhere}#dose-history{max-height:320px;overflow-y:auto}#saved-notes{margin-top:18px}
+.medication::after{content:"";display:block;clear:both}.pill-photo{float:right;width:80px;height:80px;object-fit:cover;border:1px solid #c9dce9;margin:0 0 8px 12px;background:#fff}

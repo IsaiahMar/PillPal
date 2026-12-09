@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from . import models  # noqa: F401  (registers tables)
 from .config import get_settings
 from .db import Base, SessionLocal, engine
-from .routers import caregivers, contacts, dev, doctors, doses, medications, profile, reminders, voice
+from .routers import caregivers, contacts, dev, doctors, doses, medications, profile, reminders, voice, workflow
 from .services.reminders import run_tick
 from .timeutil import utcnow
 
@@ -79,6 +79,7 @@ def create_app(create_tables: bool = True) -> FastAPI:
         return {"ok": True}
 
     for r in (
+        workflow.router,
         profile.router,
         medications.router,
         doses.router,
