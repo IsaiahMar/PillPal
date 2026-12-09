@@ -7,6 +7,8 @@ from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -67,12 +69,14 @@ def ensure_today_events(db: Session, patient: Profile, now: datetime) -> list[Do
     existing = {(e.medication_id, e.scheduled_for) for e in load()}
     missing = wanted - existing
     if missing:
-        for med_id, when in missing:
-            db.add(DoseEvent(medication_id=med_id, scheduled_for=when))
+        # One statement that skips rows another request created at the same moment, so a race
+        # never aborts the transaction (on serverless hosts an aborted one can be left holding locks).
+        insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+        rows = [{"medication_id": m, "scheduled_for": w, "status": "pending", "pills_deducted": 0} for m, w in missing]
         try:
+            db.execute(insert(DoseEvent).values(rows).on_conflict_do_nothing(index_elements=["medication_id", "scheduled_for"]))
             db.commit()
         except IntegrityError:
-            # Another request created them at the same moment; that's fine.
             db.rollback()
     return load()
 
