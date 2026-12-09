@@ -1,15 +1,19 @@
+import base64
+import binascii
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, selectinload
 
+from ..config import Settings, get_settings
 from ..db import get_db
 from ..deps import get_now, get_patient
 from ..models import DoseEvent, Medication, Profile, ScheduleTime
-from ..schemas import LabelIn, LabelOut, MedicationIn, MedicationOut
+from ..schemas import LabelIn, LabelOut, LabelPhotoIn, LabelReaderOut, MedicationIn, MedicationOut
 from ..services.doses import days_left
 from ..services.label import parse_label
+from ..services.label_ai import MAX_IMAGE_BYTES, LabelReadError, read_label_photo
 
 router = APIRouter(prefix="/api/medications", tags=["medications"])
 
@@ -76,6 +80,30 @@ def read_label(body: LabelIn, patient: Profile = Depends(get_patient)):
     """Turn the text scanned off a prescription label into a draft for the add-medicine form.
     Nothing is saved: the patient reviews the draft and submits the form as usual."""
     return parse_label(body.text)
+
+
+@router.get("/label-reader", response_model=LabelReaderOut)
+def label_reader(patient: Profile = Depends(get_patient), settings: Settings = Depends(get_settings)):
+    """Tells the app how label photos are read here, so it can say so before a photo is taken."""
+    return LabelReaderOut(photo_reader=settings.label_ai_configured)
+
+
+@router.post("/scan-label", response_model=LabelOut)
+def scan_label(body: LabelPhotoIn, patient: Profile = Depends(get_patient), settings: Settings = Depends(get_settings)):
+    """Read a photo of a prescription label (sent to Google Gemini) into a draft for the
+    add-medicine form. The photo is not stored, and nothing is saved until the patient submits."""
+    if not settings.label_ai_configured:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Photo reading isn't set up on this server.")
+    try:
+        image = base64.b64decode(body.image_base64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(422, "That photo couldn't be opened. Try taking it again.")
+    if len(image) > MAX_IMAGE_BYTES:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "That photo is too large. Try taking it again.")
+    try:
+        return read_label_photo(settings, image, body.mime_type)
+    except LabelReadError:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "We couldn't read that photo just now.")
 
 
 @router.get("/{med_id}", response_model=MedicationOut)

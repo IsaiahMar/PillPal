@@ -242,24 +242,64 @@ async function shrink(file, max = 2000) {
   }
 }
 
-// Reads a photo of a prescription label and pre-fills the form. The photo is read on this device
-// (it is never uploaded); only the text that was found is sent to PillPal to be sorted into fields.
+function toBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+}
+
+// Reads a photo of a prescription label and pre-fills the form. There are two readers:
+// - on this device (tesseract.js): the photo never leaves the device, only the text found is
+//   sent to PillPal to be sorted into fields;
+// - on the server (Google Gemini), when the server has it set up: the photo is sent to be read,
+//   which copes much better with curved bottles and poor light. PillPal doesn't keep the photo.
+// The screen says which one is in use before a photo is taken.
 function LabelScan({ onDraft }) {
   const input = useRef(null)
   const [state, setState] = useState({ step: 'idle' })
   const [cameraOpen, setCameraOpen] = useState(false)
+  const [photoReader, setPhotoReader] = useState(false)
+
+  useEffect(() => {
+    api('/api/medications/label-reader').then((r) => setPhotoReader(Boolean(r.photo_reader))).catch(() => {})
+  }, [])
+
+  async function readOnDevice(file) {
+    const { createWorker } = await import('tesseract.js')
+    const worker = await createWorker('eng', 1, {
+      logger: (m) => m.status === 'recognizing text' && setState({ step: 'reading', progress: m.progress }),
+    })
+    const { data } = await worker.recognize(await shrink(file))
+    await worker.terminate()
+    return api('/api/medications/parse-label', { method: 'POST', body: { text: data.text.slice(0, 6000) } })
+  }
+
+  async function readOnServer(file) {
+    // Phone photos are shrunk to a JPEG small enough to send. A photo the server can't take
+    // (too large, or a format it doesn't read) is refused, and is then read on this device.
+    const photo = await shrink(file, 1600)
+    const mime = ['image/jpeg', 'image/png', 'image/webp'].includes(photo.type) ? photo.type : 'image/jpeg'
+    return api('/api/medications/scan-label', { method: 'POST', body: { image_base64: await toBase64(photo), mime_type: mime } })
+  }
 
   async function scan(file) {
     if (!file) return
-    setState({ step: 'reading', progress: 0 })
+    setState({ step: 'reading', progress: photoReader ? null : 0 })
     try {
-      const { createWorker } = await import('tesseract.js')
-      const worker = await createWorker('eng', 1, {
-        logger: (m) => m.status === 'recognizing text' && setState({ step: 'reading', progress: m.progress }),
-      })
-      const { data } = await worker.recognize(await shrink(file))
-      await worker.terminate()
-      const draft = await api('/api/medications/parse-label', { method: 'POST', body: { text: data.text.slice(0, 6000) } })
+      let draft
+      if (photoReader) {
+        try {
+          draft = await readOnServer(file)
+        } catch (err) {
+          if (err?.status === 401) throw err
+          draft = await readOnDevice(file) // the photo reader is down or refused it: read it here instead
+        }
+      } else {
+        draft = await readOnDevice(file)
+      }
       if (draft.found.length === 0) return setState({ step: 'nothing' })
       onDraft(draft)
       setState({ step: 'done', found: draft.found })
@@ -278,12 +318,17 @@ function LabelScan({ onDraft }) {
         <div className="min-w-0 flex-1">
           <h2 id="scan-title" className="panel-title">Have the bottle? Scan the label</h2>
           <p className="text-sm text-ink-2">Take a clear photo of the pharmacy label and we’ll fill in what we can read.</p>
+          <p className="hint mt-1">
+            {photoReader
+              ? 'The photo is sent to Google’s Gemini to be read. PillPal doesn’t keep it.'
+              : 'The photo is read on this device and never leaves it.'}
+          </p>
         </div>
         <input ref={input} type="file" accept="image/*" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(e) => scan(e.target.files?.[0])} />
         <div className="grid w-full gap-2 sm:flex sm:w-auto">
           <button type="button" className="btn btn-primary" disabled={reading} onClick={() => setCameraOpen(true)}>
             <Camera size={18} />
-            {reading ? `Reading… ${Math.round((state.progress ?? 0) * 100)}%` : state.step === 'idle' ? 'Open camera' : 'Take another photo'}
+            {reading ? (state.progress == null ? 'Reading…' : `Reading… ${Math.round(state.progress * 100)}%`) : state.step === 'idle' ? 'Open camera' : 'Take another photo'}
           </button>
           <button type="button" className="btn btn-secondary" disabled={reading} onClick={() => input.current?.click()}>
             <ImageUp size={18} /> Choose a photo

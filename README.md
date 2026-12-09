@@ -166,6 +166,11 @@ the OCR engine from a CDN). The text goes to `POST /api/medications/parse-label`
 (`app/services/label.py`), which picks out the name, strength, directions, quantity and times to
 pre-fill the form. The person always reviews before saving.
 
+**Optional: read the photo with Google Gemini.** Set `GEMINI_API_KEY` on the backend and the photo is
+sent to Gemini instead (`app/services/label_ai.py`), which reads curved bottles and poor light much
+better. The page tells the person the photo is sent to Google before they take it, PillPal does not
+store the photo, and if Gemini is unavailable the app falls back to reading on the device.
+
 | Endpoint | Purpose |
 |---|---|
 | `GET/PUT /api/reminders`, `POST /api/reminders/test-call` | Reminder settings and test call (patient) |
@@ -175,6 +180,7 @@ pre-fill the form. The person always reviews before saving.
 | `GET /api/care/invites`, `POST /api/care/invites/{id}/accept`, `POST /api/care/accept` | Accept an invitation (caregiver) |
 | `GET /api/care/patients`, `GET /api/care/patients/{id}` | Read-only patient record (caregiver) |
 | `POST /api/medications/parse-label` | OCR text → draft medicine |
+| `GET /api/medications/label-reader`, `POST /api/medications/scan-label` | Whether photos are read by Gemini here; label photo → draft medicine |
 
 Not built yet: confirming a dose by pressing a key during the call (needs a public webhook URL for Twilio).
 

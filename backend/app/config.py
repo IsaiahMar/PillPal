@@ -47,6 +47,13 @@ class Settings(BaseSettings):
     # taken. Leave blank and calls just speak the reminder.
     public_api_url: str = ""
 
+    # Label photos (optional). With a Google Gemini API key, a photo of a prescription label is
+    # sent to Gemini to be read, which copes with curved bottles and poor light far better than
+    # the on-device reader. Leave blank and photos are read on the patient's device and never
+    # leave it. Keep the key on the server only.
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+
     # Email (any SMTP server). Leave SMTP_HOST blank for simulated mode.
     smtp_host: str = ""
     smtp_port: int = 587
@@ -61,6 +68,10 @@ class Settings(BaseSettings):
     @property
     def keypress_configured(self) -> bool:
         return self.calls_configured and self.public_api_url.startswith("https://")
+
+    @property
+    def label_ai_configured(self) -> bool:
+        return bool(self.gemini_api_key)
 
     @property
     def email_configured(self) -> bool:
