@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Stethoscope } from 'lucide-react'
 import { AuthProvider, useAuth } from '../lib/AuthContext'
 import { supabase } from '../lib/supabase'
-import { DEV_LOGIN } from '../lib/config'
+import { DEMO_ACCOUNTS } from '../lib/config'
 import { go, redirect } from '../lib/nav'
 
 const PERKS = ['Today’s medicines on one screen', 'Pill counts that update themselves', 'Help and emergency contacts on every page']
@@ -85,7 +85,7 @@ function Form({ mode }) {
             : 'See what to take today.'}
       </p>
 
-      {DEV_LOGIN && (
+      {DEMO_ACCOUNTS && (
         <div className="mt-6 rounded-[10px] border border-dashed border-line-strong bg-surface p-4 text-sm">
           <p className="font-semibold">Demo accounts <span className="font-normal text-ink-3">(password pillpal123)</span></p>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
