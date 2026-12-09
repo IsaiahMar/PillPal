@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     # The background job that sends reminders and missed-dose emails.
     reminders_enabled: bool = True
     reminder_interval_seconds: int = 30
+    # Hosts that only run code per request (serverless) can't keep the reminder loop alive.
+    # Set CRON_SECRET and have a scheduler POST /api/cron/tick every minute with the header
+    # "X-Cron-Secret: <value>". Blank leaves that endpoint switched off (404).
+    cron_secret: str = ""
     invite_valid_days: int = 7
 
     # Phone calls (Twilio Voice). Leave blank to run in "simulated" mode: calls are

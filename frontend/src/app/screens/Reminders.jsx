@@ -29,6 +29,29 @@ function Row({ icon: Icon, title, body, checked, onChange, disabled, children })
   )
 }
 
+// What the browser pop-up looks like, drawn on the page so it can be shown even before
+// notifications are allowed (or when the system hides them).
+function NotificationPreview({ time, doses, caption = true }) {
+  return (
+    <figure className="max-w-md">
+      <div className="flex gap-3 rounded-2xl border border-line bg-white p-3.5 shadow-[0_8px_24px_rgb(13_27_26/0.12)]">
+        <img src="/icon-192.png" alt="" className="size-10 shrink-0 rounded-[10px]" />
+        <div className="min-w-0 flex-1 text-sm">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xs font-medium uppercase tracking-wide text-ink-3">PillPal · now</span>
+          </div>
+          <p className="mt-0.5 font-semibold text-ink">💊 Time for your {time} medicine</p>
+          {doses.map((d) => (
+            <p key={d.id} className="text-ink-2">{d.medication_name} {d.dose}{d.instructions ? ` · ${d.instructions}` : ''}</p>
+          ))}
+          <p className="text-ink-3">Click to mark {doses.length > 1 ? 'them' : 'it'} as taken.</p>
+        </div>
+      </div>
+      {caption && <figcaption className="mt-2 text-xs text-ink-3">Preview of the pop-up for your next dose. It stays on screen until you close it, and clicking it opens Today.</figcaption>}
+    </figure>
+  )
+}
+
 export default function Reminders() {
   const [data, setData] = useState(null)
   const [form, setForm] = useState({ phone: '', call_enabled: false, email_enabled: false })
@@ -39,6 +62,9 @@ export default function Reminders() {
   const [demoing, setDemoing] = useState(false)
   const [browserOn, setBrowserOn] = useState(browser.enabled())
   const [browserNote, setBrowserNote] = useState('')
+  const [browserShown, setBrowserShown] = useState(false)
+  const [inPage, setInPage] = useState(false)
+  const [doses, setDoses] = useState([])
   // Phone verification: null = not started, otherwise { demoCode } while waiting for the code.
   const [verify, setVerify] = useState(null)
   const [code, setCode] = useState('')
@@ -153,6 +179,33 @@ export default function Reminders() {
     else if (result === 'unsupported') setBrowserNote('This browser can’t show notifications.')
   }
 
+  useEffect(() => {
+    api('/api/today').then((t) => setDoses(t.doses)).catch(() => {})
+  }, [])
+  const next = doses.find((d) => d.status === 'due') ?? doses.find((d) => d.status === 'upcoming') ?? doses[0]
+  const nextGroup = next ? doses.filter((d) => d.local_time === next.local_time) : []
+
+  // Demo: show the browser pop-up now for the next dose, instead of waiting for its time.
+  async function demoNotification() {
+    setBrowserNote('')
+    setBrowserShown(false)
+    try {
+      const result = await browser.demo((await api('/api/today')).doses)
+      if (result === 'shown') {
+        setBrowserShown(true)
+        // The same pop-up inside the page too, so the demo always shows something even if the
+        // computer's settings hide notifications from the browser.
+        setInPage(true)
+        setTimeout(() => setInPage(false), 8000)
+      }
+      if (result === 'denied') setBrowserNote('Notifications are blocked for this site. Allow them in your browser’s site settings, then try again.')
+      else if (result === 'empty') setBrowserNote('Add a medicine with a time first, so there’s something to remind you about.')
+      else if (result === 'unsupported') setBrowserNote('This browser can’t show notifications.')
+    } catch (err) {
+      setBrowserNote(err.message)
+    }
+  }
+
   if (!data) return error ? <p className="notice notice-error" role="alert">{error}</p> : <p role="status" className="text-ink-3">Loading…</p>
 
   return (
@@ -248,9 +301,6 @@ export default function Reminders() {
             onChange={(on) => setForm({ ...form, email_enabled: on })}
             disabled={!data.email}
           >
-            {!data.email_live && form.email_enabled && (
-              <p className="notice notice-warn">Demo mode: email isn’t connected on this server yet, so emails are recorded on this page but not delivered.</p>
-            )}
           </Row>
 
           <Row
@@ -261,6 +311,32 @@ export default function Reminders() {
             onChange={toggleBrowser}
             disabled={!browser.supported()}
           >
+            {browser.needsHomeScreen() && (
+              <p className="notice notice-warn">On iPhone and iPad, notifications only work in PillPal added to your Home Screen: tap Share, then Add to Home Screen, and open PillPal from there. Phone calls work on any phone.</p>
+            )}
+            {browser.supported() && (
+              <div className="flex flex-col gap-4">
+                {next && <NotificationPreview time={next.local_time} doses={nextGroup} />}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" className="btn btn-sm btn-primary" onClick={demoNotification} title="Shows the pop-up right now for your next dose today">
+                    <Play aria-hidden size={15} /> Demo
+                  </button>
+                  <span className="text-sm text-ink-3" role="status">
+                    {browserShown ? 'Sent. Look at the top-right corner of your screen.' : 'Shows the real pop-up now for your next dose.'}
+                  </span>
+                </div>
+                {browserShown && (
+                  <p className="text-sm text-ink-3">
+                    Nothing appeared? The computer may be hiding it. On a Mac, open System Settings, then Notifications, choose your browser (for example Google Chrome) and turn on Allow notifications, and make sure Focus or Do Not Disturb is off. On Windows, check Settings, then System, then Notifications.
+                  </p>
+                )}
+                {inPage && next && (
+                  <div className="fixed right-4 top-20 z-50 w-[min(24rem,calc(100vw-2rem))] animate-[slidein_.25s_ease-out]" role="status" aria-live="polite">
+                    <NotificationPreview time={next.local_time} doses={nextGroup} caption={false} />
+                  </div>
+                )}
+              </div>
+            )}
             {browserNote && <p className="notice notice-warn">{browserNote}</p>}
           </Row>
           </div>

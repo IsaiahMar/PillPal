@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 from ..config import Settings
 from ..models import CareLink, DoseEvent, Medication, Notification, PhoneVerification, Profile, ReminderSettings
 from ..timeutil import friendly_time
-from . import notify
+from . import email_html, notify
 from .doses import ensure_today_events
 from ..routers.voice import new_keypress_url
 
@@ -91,6 +91,15 @@ def email_body(patient: Profile, time_label: str, meds: list[Medication], settin
     )
 
 
+def reminder_html(patient: Profile, time_label: str, meds: list[Medication], settings: Settings) -> str:
+    def amount(m: Medication) -> str:
+        return f"{m.dose} · " + (f"{m.pills_per_dose} pills" if m.pills_per_dose > 1 else "1 pill")
+
+    return email_html.dose_reminder(
+        first_name(patient), time_label, [(m.name, amount(m), m.instructions) for m in meds], f"{settings.frontend_url}/today"
+    )
+
+
 def send_due_reminders(
     db: Session, patient: Profile, rs: ReminderSettings, events: list[DoseEvent], now: datetime, settings: Settings
 ) -> int:
@@ -139,7 +148,8 @@ def send_due_reminders(
                 )
             else:
                 status, detail = notify.send_email(
-                    settings, recipient, f"PillPal: time for your {label} medicine", email_body(patient, label, meds, settings)
+                    settings, recipient, f"PillPal: time for your {label} medicine", email_body(patient, label, meds, settings),
+                    html=reminder_html(patient, label, meds, settings),
                 )
             finish(db, claimed, status, detail)
             sent += 1
@@ -178,12 +188,14 @@ def notify_missed(db: Session, now: datetime, settings: Settings) -> int:
         for cg in caregivers:
             if not cg.email:
                 continue
-            claimed, lines = [], []
+            claimed, lines, rows = [], [], []
             for e in missed:
                 n = claim(db, patient_id=patient_id, dose_event_id=e.id, kind="missed", channel="email", recipient=cg.email, created_at=now)
                 if n is not None:
                     claimed.append(n)
-                    lines.append(f"  - {friendly_time(e.scheduled_for.astimezone(tz).time())}: {e.medication.name}, {e.medication.dose}")
+                    at = friendly_time(e.scheduled_for.astimezone(tz).time())
+                    lines.append(f"  - {at}: {e.medication.name}, {e.medication.dose}")
+                    rows.append((at, f"{e.medication.name}, {e.medication.dose}"))
             if not claimed:
                 continue
             body = (
@@ -193,7 +205,11 @@ def notify_missed(db: Session, now: datetime, settings: Settings) -> int:
                 f"You might want to check in.\n\nSee their day: {settings.frontend_url}/today"
             )
             status, detail = notify.send_email(
-                settings, cg.email, f"PillPal: {notify.plain_name(first_name(patient))} may have missed a dose", body
+                settings, cg.email, f"PillPal: {notify.plain_name(first_name(patient))} may have missed a dose", body,
+                html=email_html.missed_dose(
+                    first_name(cg), notify.plain_name(patient.full_name), notify.plain_name(first_name(patient)),
+                    rows, f"{settings.frontend_url}/today",
+                ),
             )
             finish(db, claimed, status, detail)
             sent += 1

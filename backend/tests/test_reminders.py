@@ -45,7 +45,7 @@ def calls(monkeypatch):
         return "sent", "ok"
 
     monkeypatch.setattr(notify, "place_call", fake_call)
-    monkeypatch.setattr(notify, "send_email", lambda s, to, subj, body: (sent["email"].append((to, subj, body)), ("sent", "ok"))[1])
+    monkeypatch.setattr(notify, "send_email", lambda s, to, subj, body, html=None: (sent["email"].append((to, subj, body)), ("sent", "ok"))[1])
     return sent
 
 
@@ -444,3 +444,48 @@ def test_tunnel_only_exposes_the_voice_endpoint(monkeypatch):
     assert c.post("/api/dev/login", json={}, headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 404
     # Gets past the guard to the endpoint, which then rejects the unsigned request.
     assert c.post("/api/voice/keypress?t=x", headers={"Host": "pp.example"}).status_code == 403
+
+
+def test_cron_tick_needs_the_secret_and_sends_due_reminders(client, patient, clock, calls):
+    from app.config import get_settings
+
+    client.put("/api/reminders", json={"email_enabled": True}, headers=patient)
+    client.post("/api/medications", json=MED, headers=patient)
+    clock.now += timedelta(minutes=31)
+    # No secret configured: the endpoint does not exist.
+    assert client.post("/api/cron/tick", headers={"X-Cron-Secret": "anything"}).status_code == 404
+    client.app.dependency_overrides[get_settings] = lambda: Settings(_env_file=None, cron_secret="s3cret")
+    assert client.post("/api/cron/tick").status_code == 404
+    assert client.post("/api/cron/tick", headers={"X-Cron-Secret": "wrong"}).status_code == 404
+    assert calls["email"] == []
+    r = client.post("/api/cron/tick", headers={"X-Cron-Secret": "s3cret"})
+    assert r.status_code == 200 and r.json()["reminders"] == 1
+    assert len(calls["email"]) == 1
+    # A second pass does not send the same reminder again.
+    assert client.post("/api/cron/tick", headers={"X-Cron-Secret": "s3cret"}).json()["reminders"] == 0
+
+
+def test_emails_have_an_escaped_html_version(monkeypatch):
+    from app.services import email_html
+
+    html = email_html.dose_reminder("Ann<b>", "8:00 AM", [("Pill <x>", "10 mg · 1 pill", "with food & water")], "https://example.com/today")
+    assert "Ann&lt;b&gt;" in html and "Pill &lt;x&gt;" in html and "with food &amp; water" in html
+    assert 'href="https://example.com/today"' in html and "Mark as taken" in html
+    html = email_html.missed_dose("Dana", "Rose Alvarez", "Rose", [("8:00 AM", "Lisinopril, 10 mg")], "https://example.com/today")
+    assert "Rose may have missed a dose" in html and "Lisinopril, 10 mg" in html
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def ehlo(self): pass
+        def has_extn(self, name): return False
+        def login(self, *a): pass
+        def send_message(self, msg): sent.append(msg)
+
+    monkeypatch.setattr(notify.smtplib, "SMTP", FakeSMTP)
+    status, _ = notify.send_email(Settings(_env_file=None, smtp_host="smtp.test"), "a@example.com", "Hi", "plain text", html="<p>rich</p>")
+    assert status == "sent"
+    parts = {p.get_content_type(): p.get_content() for p in sent[0].iter_parts()}
+    assert "plain text" in parts["text/plain"] and "<p>rich</p>" in parts["text/html"]

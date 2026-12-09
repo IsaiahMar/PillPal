@@ -140,7 +140,7 @@ def place_call(settings: Settings, to: str, message: str, keypress_url: str | No
     return "sent", "Call placed."
 
 
-def send_email(settings: Settings, to: str, subject: str, body: str) -> tuple[str, str]:
+def send_email(settings: Settings, to: str, subject: str, body: str, html: str | None = None) -> tuple[str, str]:
     if not settings.email_configured:
         return "simulated", f"Email isn't set up, so nothing was sent. Subject: {subject}"[:255]
     msg = EmailMessage()
@@ -148,6 +148,8 @@ def send_email(settings: Settings, to: str, subject: str, body: str) -> tuple[st
     msg["To"] = to
     msg["Subject"] = subject
     msg.set_content(body)
+    if html:
+        msg.add_alternative(html, subtype="html")
     try:
         with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
             smtp.ehlo()

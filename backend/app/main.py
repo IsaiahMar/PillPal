@@ -1,16 +1,21 @@
 import asyncio
+import hmac
 import logging
 from contextlib import asynccontextmanager, suppress
+from datetime import datetime
 
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from . import models  # noqa: F401  (registers tables)
-from .config import get_settings
-from .db import Base, SessionLocal, engine
+from sqlalchemy.orm import Session
+
+from .config import Settings, get_settings
+from .db import Base, SessionLocal, engine, get_db
+from .deps import get_now
 from .routers import caregivers, contacts, dev, doctors, doses, medications, profile, reminders, voice, workflow
 from .services.reminders import run_tick
 from .timeutil import utcnow
@@ -77,6 +82,18 @@ def create_app(create_tables: bool = True) -> FastAPI:
     @app.get("/api/health", tags=["health"])
     def health():
         return {"ok": True}
+
+    @app.post("/api/cron/tick", tags=["reminders"], include_in_schema=False)
+    def cron_tick(
+        x_cron_secret: str = Header(default=""),
+        settings: Settings = Depends(get_settings),
+        db: Session = Depends(get_db),
+        now: datetime = Depends(get_now),
+    ):
+        """One pass of the reminder job, for hosts where the background loop can't stay running."""
+        if not settings.cron_secret or not hmac.compare_digest(x_cron_secret.encode(), settings.cron_secret.encode()):
+            raise HTTPException(status_code=404, detail="Not found")
+        return run_tick(db, now, settings)
 
     for r in (
         workflow.router,

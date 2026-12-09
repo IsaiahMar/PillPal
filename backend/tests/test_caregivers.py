@@ -122,7 +122,7 @@ def test_roles_and_ownership(client, patient, caregiver):
 
 def test_caregiver_is_emailed_once_about_a_missed_dose(client, patient, caregiver, clock, monkeypatch):
     emails = []
-    monkeypatch.setattr(notify, "send_email", lambda s, to, subj, body: (emails.append((to, subj, body)), ("sent", "ok"))[1])
+    monkeypatch.setattr(notify, "send_email", lambda s, to, subj, body, html=None: (emails.append((to, subj, body)), ("sent", "ok"))[1])
     client.post("/api/medications", json=MED, headers=patient)
     inv = invite(client, patient)
     client.post("/api/care/accept", json={"token": token_of(inv)}, headers=CG)
@@ -143,7 +143,7 @@ def test_caregiver_is_emailed_once_about_a_missed_dose(client, patient, caregive
 
 def test_no_missed_email_when_the_dose_was_taken(client, patient, caregiver, clock, monkeypatch):
     emails = []
-    monkeypatch.setattr(notify, "send_email", lambda s, to, subj, body: (emails.append(to), ("sent", "ok"))[1])
+    monkeypatch.setattr(notify, "send_email", lambda s, to, subj, body, html=None: (emails.append(to), ("sent", "ok"))[1])
     client.post("/api/medications", json=MED, headers=patient)
     inv = invite(client, patient)
     client.post("/api/care/accept", json={"token": token_of(inv)}, headers=CG)
@@ -177,7 +177,7 @@ def test_invitations_are_limited(client, patient, caregiver, clock):
 
 def test_links_in_a_name_never_reach_the_email(client, caregiver, monkeypatch):
     emails = []
-    monkeypatch.setattr(notify, "send_email", lambda s, to, subj, body: (emails.append((subj, body)), ("sent", "ok"))[1])
+    monkeypatch.setattr(notify, "send_email", lambda s, to, subj, body, html=None: (emails.append((subj, body)), ("sent", "ok"))[1])
     h = as_user("pat-9")
     client.put("/api/me", json={"full_name": "Win a prize http://evil.example/x", "role": "patient"}, headers=h)
     client.post("/api/caregivers", json={"email": "victim@example.com"}, headers=h)
