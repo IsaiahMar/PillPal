@@ -26,3 +26,7 @@ ml/models/*.joblib
 sim.csv
 # raw FDA download (rebuild drugdata/drugs.csv with: python -m drugdata.build)
 ndctext.zip
+
+# Local agent tooling state
+.claude-flow/
+.swarm/
