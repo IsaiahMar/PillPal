@@ -341,6 +341,44 @@ def test_test_call_offers_press_1_without_marking_anything(client, patient, cloc
     assert "That's all you need to do" in r.text
 
 
+def test_demo_call_rings_now_with_the_next_dose_and_press_1_marks_it(client, patient, clock, calls):
+    from app.config import get_settings
+
+    client.app.dependency_overrides[get_settings] = lambda: LIVE
+    assert client.post("/api/reminders/demo-call", headers=patient).status_code == 409  # no number yet
+    save_and_verify(client, patient, calls)
+    assert client.post("/api/reminders/demo-call", headers=patient).status_code == 409  # no medicine yet
+    client.post("/api/medications", json=MED, headers=patient)
+    client.post("/api/medications", json={**MED, "name": "Metformin", "dose": "500 mg", "times": ["09:00", "20:00"]}, headers=patient)
+
+    # 8:30 AM: the 9:00 doses aren't due, but the demo call goes out straight away.
+    r = client.post("/api/reminders/demo-call", headers=patient)
+    assert r.status_code == 200, r.text
+    assert r.json()["kind"] == "demo" and r.json()["status"] == "sent" and r.json()["medication_name"] == "Lisinopril, Metformin"
+    to, message = calls["call"][-1]
+    assert to == "+14155550123" and "9:00 AM" in message and "Lisinopril" in message and "Metformin" in message
+    assert client.post("/api/reminders/demo-call", headers=patient).status_code == 429  # one a minute
+
+    assert "marked your Lisinopril and Metformin as taken" in twilio_post(client, calls["keypress"][-1], "1").text
+    statuses = [d["status"] for d in client.get("/api/today", headers=patient).json()["doses"]]
+    assert sorted(statuses) == ["taken", "taken", "upcoming"]  # the 8:00 PM dose is untouched
+
+    # The next demo call moves on to the evening dose; once everything is taken there is nothing to say.
+    clock.now += timedelta(seconds=61)
+    assert client.post("/api/reminders/demo-call", headers=patient).status_code == 200
+    assert "8:00 PM" in calls["call"][-1][1] and "Lisinopril" not in calls["call"][-1][1]
+    twilio_post(client, calls["keypress"][-1], "1")
+    clock.now += timedelta(seconds=61)
+    assert client.post("/api/reminders/demo-call", headers=patient).status_code == 409
+
+
+def test_demo_call_in_simulated_mode_and_unverified(client, patient, clock, calls):
+    client.put("/api/reminders", json={"phone": "4155550123", "call_enabled": True}, headers=patient)
+    client.post("/api/medications", json=MED, headers=patient)
+    assert client.post("/api/reminders/demo-call", headers=patient).status_code == 409  # not verified
+    assert calls["call"] == []
+
+
 def test_call_twiml_listens_for_a_key():
     xml = notify.call_twiml("Take <one>", "https://x.example/api/voice/keypress?t=a&b")
     assert xml.count("<Gather") == 2 and 'action="https://x.example/api/voice/keypress?t=a&amp;b"' in xml

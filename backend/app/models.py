@@ -130,7 +130,7 @@ class Notification(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     patient_id: Mapped[str] = mapped_column(ForeignKey("profiles.id"), index=True)
     dose_event_id: Mapped[int | None] = mapped_column(ForeignKey("dose_events.id"), nullable=True, index=True)
-    kind: Mapped[str] = mapped_column(String(10))  # due | missed | test | invite | verify | pressed
+    kind: Mapped[str] = mapped_column(String(10))  # due | missed | test | demo | invite | verify | pressed
     channel: Mapped[str] = mapped_column(String(10))  # call | email
     recipient: Mapped[str] = mapped_column(String(255))
     status: Mapped[str] = mapped_column(String(10), default="queued")  # queued | sent | simulated | failed

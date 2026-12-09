@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import secrets
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select, update
@@ -20,7 +21,9 @@ from ..schemas import (
     NotificationOut, ReminderSettingsIn, ReminderSettingsOut, VerifyConfirmIn, VerifyStartOut,
 )
 from ..services import notify
-from ..services.reminders import calls_in_last_day, first_name, phone_verified
+from ..services.doses import ensure_today_events
+from ..services.reminders import call_message, calls_in_last_day, first_name, phone_verified
+from ..timeutil import friendly_time
 from .voice import new_keypress_url
 
 router = APIRouter(prefix="/api/reminders", tags=["reminders"])
@@ -238,3 +241,58 @@ def test_call(
     db.add(n)
     db.commit()
     return note_out(n)
+
+
+@router.post("/demo-call", response_model=NotificationOut)
+def demo_call(
+    patient: Profile = Depends(get_patient),
+    db: Session = Depends(get_db),
+    now: datetime = Depends(get_now),
+    settings: Settings = Depends(get_settings),
+):
+    """Place a real reminder call right now, without waiting for the dose time: it names the
+    patient's next medicines today and, when press-1 is on, pressing 1 marks them taken. Made
+    for showing PillPal to someone. The same rules as every other call apply."""
+    rs = db.get(ReminderSettings, patient.id)
+    if rs is None or not rs.phone:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Save your phone number first.")
+    if not phone_verified(db, rs):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Verify your phone number first.")
+    if not notify.callable_number(settings, rs.phone):
+        raise HTTPException(422, "PillPal can't call that number. Use a regular US or Canadian phone number.")
+    last = db.scalars(
+        select(Notification)
+        .where(Notification.patient_id == patient.id, Notification.kind.in_(("test", "demo")))
+        .order_by(Notification.created_at.desc())
+        .limit(1)
+    ).first()
+    if last is not None and now - last.created_at < TEST_CALL_GAP:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Please wait a minute before trying another call.")
+    if calls_in_last_day(db, patient.id, now) >= settings.max_calls_per_day:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "PillPal has called this number a lot today. Try again tomorrow.")
+
+    # The next doses still waiting today (ones at the same time share the call).
+    missed_before = now - timedelta(minutes=settings.missed_after_minutes)
+    waiting = sorted(
+        (e for e in ensure_today_events(db, patient, now) if e.status == "pending" and e.scheduled_for > missed_before),
+        key=lambda e: (e.scheduled_for, e.medication_id),
+    )
+    if not waiting:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "There's no medicine left to take today, so there's nothing to remind you about. Add a medicine with a time later today.",
+        )
+    group = [e for e in waiting if e.scheduled_for == waiting[0].scheduled_for]
+    label = friendly_time(group[0].scheduled_for.astimezone(ZoneInfo(patient.timezone)).time())
+    press_one = settings.keypress_configured
+    keypress_url = new_keypress_url(db, settings, patient.id, [e.id for e in group], now) if press_one else None
+    result, detail = notify.place_call(
+        settings, rs.phone, call_message(patient, label, [e.medication for e in group], press_one), keypress_url=keypress_url
+    )
+    n = Notification(
+        patient_id=patient.id, kind="demo", channel="call", recipient=rs.phone,
+        status=result, detail=detail[:255], created_at=now,
+    )
+    db.add(n)
+    db.commit()
+    return note_out(n, ", ".join(e.medication.name for e in group))

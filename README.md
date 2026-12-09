@@ -139,7 +139,7 @@ make sure a dose is only announced once) and `care_invites`.
 
 **Reminders (`/reminders`).** A patient saves a phone number and switches on any of:
 - **Phone call**: at each dose time PillPal calls the number and a voice says which medicine to take
-  (doses at the same time share one call). "Call me now to test" rings straight away.
+  (doses at the same time share one call). "Call me now to test" rings straight away. **Demo** rings straight away with the real reminder for your next dose today (and press 1 marks it taken), so you can show a reminder without waiting for its time.
   The number must be **verified** first: PillPal calls it and reads out a 6-digit code to type in
   (in simulated mode the code is shown on screen instead). Only ordinary landline and mobile numbers in `CALL_REGIONS` (default US and Canada) can be called, at most `MAX_CALLS_PER_DAY` (30) per patient.
 - **Email** to the account's address.
@@ -169,6 +169,7 @@ pre-fill the form. The person always reviews before saving.
 | Endpoint | Purpose |
 |---|---|
 | `GET/PUT /api/reminders`, `POST /api/reminders/test-call` | Reminder settings and test call (patient) |
+| `POST /api/reminders/demo-call` | Call now with the reminder for the next dose today (patient) |
 | `POST /api/reminders/verify`, `POST /api/reminders/verify/confirm` | Prove the phone number is yours |
 | `GET/POST /api/caregivers`, `DELETE /api/caregivers/{id}` | Invite / remove caregivers (patient) |
 | `GET /api/care/invites`, `POST /api/care/invites/{id}/accept`, `POST /api/care/accept` | Accept an invitation (caregiver) |

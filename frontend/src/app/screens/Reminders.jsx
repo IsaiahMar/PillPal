@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Bell, Mail, PhoneCall, ShieldCheck } from 'lucide-react'
+import { Bell, Mail, PhoneCall, Play, ShieldCheck } from 'lucide-react'
 import { api } from '../../lib/api'
 import * as browser from '../../lib/browserReminders'
 import Switch from '../Switch'
 
-const KIND = { due: 'Dose reminder', missed: 'Missed-dose alert', test: 'Test call', invite: 'Caregiver invitation', verify: 'Verification call', pressed: 'Marked taken by phone' }
+const KIND = { due: 'Dose reminder', missed: 'Missed-dose alert', test: 'Test call', demo: 'Demo reminder call', invite: 'Caregiver invitation', verify: 'Verification call', pressed: 'Marked taken by phone' }
 const STATUS = {
   sent: { text: 'Sent', dot: 'bg-ok', cls: 'text-ok' },
   simulated: { text: 'Demo only', dot: 'bg-warn-dot', cls: 'text-warn' },
@@ -36,6 +36,7 @@ export default function Reminders() {
   const [saved, setSaved] = useState('')
   const [busy, setBusy] = useState(false)
   const [calling, setCalling] = useState(false)
+  const [demoing, setDemoing] = useState(false)
   const [browserOn, setBrowserOn] = useState(browser.enabled())
   const [browserNote, setBrowserNote] = useState('')
   // Phone verification: null = not started, otherwise { demoCode } while waiting for the code.
@@ -82,6 +83,27 @@ export default function Reminders() {
       setError(err.message)
     } finally {
       setCalling(false)
+    }
+  }
+
+  // Demo: place a real reminder call now for the next dose, instead of waiting for its time.
+  async function demoCall() {
+    setDemoing(true)
+    setError('')
+    setSaved('')
+    try {
+      const n = await api('/api/reminders/demo-call', { method: 'POST' })
+      if (n.status === 'sent') {
+        setSaved(data.press_one_live
+          ? `Calling ${n.recipient} now with your ${n.medication_name} reminder. Press 1 on the call to mark it as taken.`
+          : `Calling ${n.recipient} now with your ${n.medication_name} reminder.`)
+      } else if (n.status === 'simulated') setSaved('Demo mode: the reminder call was recorded below, but no phone rang.')
+      else setError(n.detail || 'The call didn’t go through.')
+      apply(await api('/api/reminders'))
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setDemoing(false)
     }
   }
 
@@ -202,6 +224,9 @@ export default function Reminders() {
                   <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-ok"><ShieldCheck aria-hidden size={16} /> Verified</span>
                   <button type="button" className="btn btn-sm btn-secondary" onClick={testCall} disabled={calling}>
                     <PhoneCall aria-hidden size={15} /> {calling ? 'Calling…' : 'Call me now to test'}
+                  </button>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={demoCall} disabled={demoing} title="Calls you right now with the reminder for your next dose today">
+                    <Play aria-hidden size={15} /> {demoing ? 'Calling…' : 'Demo'}
                   </button>
                 </div>
               )}
