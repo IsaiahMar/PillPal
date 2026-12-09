@@ -234,8 +234,13 @@ def test_trial_account_falls_back_to_a_script_link(monkeypatch):
 
     monkeypatch.setattr(notify.httpx, "post", fake_post)
     s = Settings(_env_file=None, twilio_account_sid="AC123", twilio_auth_token="tok", twilio_from_number="+15550001111")
+    # Off unless asked for: the script must not go into a web address by default.
+    status, detail = notify.place_call(s, "+14155550123", "Take <one> & two")
+    assert status == "failed" and "trial Twilio account" in detail and len(posts) == 1
+    posts.clear()
+    s = s.model_copy(update={"twilio_trial_echo": True})
     assert notify.place_call(s, "+14155550123", "Take <one> & two") == ("sent", "Call placed.")
-    assert len(posts) == 2 and "Twiml" not in posts[1] and posts[1]["Method"] == "GET"
+    assert len(posts) == 2 and set(posts[1]) == {"To", "From", "Url"}
     link = urlsplit(posts[1]["Url"])
     assert link.netloc == "twimlets.com" and parse_qs(link.query)["Twiml"] == [notify.call_twiml("Take <one> & two")]
 

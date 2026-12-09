@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""
     twilio_from_number: str = ""  # your Twilio number, e.g. +15551234567
+    # LOCAL DEMOS ON A TRIAL TWILIO ACCOUNT ONLY. Trial accounts refuse the call script sent
+    # inline, so with this on PillPal hands Twilio a link to its public "echo" Twimlet
+    # (twimlets.com) with the script in the link. That puts what the call says (medicine names,
+    # verification codes) and the press-1 link into a web address on a second Twilio service,
+    # where it may be logged. Never enable it with real patients; upgrade the account instead.
+    twilio_trial_echo: bool = False
     # Only ordinary phone numbers in these regions can be called (stops calls to expensive
     # destinations: other countries that share +1, premium-rate and personal numbers).
     call_regions: list[str] = ["US", "CA"]

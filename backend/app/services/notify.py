@@ -116,11 +116,18 @@ def place_call(settings: Settings, to: str, message: str, keypress_url: str | No
     try:
         r = httpx.post(url, auth=auth, data={**base, "Twiml": script}, timeout=15)
         if r.status_code == 400 and "disallowed parameters" in r.text:
-            # Trial Twilio accounts may not send the script inline. Hand Twilio a link to its own
-            # "echo" Twimlet instead, which simply serves back the script given in the link.
+            # A trial Twilio account: it may not send the script inline.
+            if not settings.twilio_trial_echo:
+                return "failed", (
+                    "This is a trial Twilio account, which can't place PillPal's calls. Upgrade the "
+                    "Twilio account, or for a local demo set TWILIO_TRIAL_ECHO=true (see .env.example)."
+                )
+            # Opt-in, local demos only (see config.py): link to Twilio's "echo" Twimlet, which
+            # serves back the script given in the link. Trial accounts refuse the Method
+            # parameter too, so only To, From and Url are sent.
             r = httpx.post(
                 url, auth=auth, timeout=15,
-                data={**base, "Url": f"{TWIMLET_ECHO}?{urlencode({'Twiml': script})}", "Method": "GET"},
+                data={**base, "Url": f"{TWIMLET_ECHO}?{urlencode({'Twiml': script})}"},
             )
     except httpx.HTTPError as exc:
         return "failed", f"Couldn't reach Twilio: {type(exc).__name__}"
